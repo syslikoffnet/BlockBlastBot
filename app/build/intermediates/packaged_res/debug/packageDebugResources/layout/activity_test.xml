@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_dark"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Тест и Диагностика"
+        android:textColor="@color/text_primary"
+        android:textSize="18sp"
+        android:textStyle="bold"
+        android:gravity="center"
+        android:padding="6dp" />
+
+    <!-- ══════ РЯД 1: Захват / Загрузка ══════ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnTestCapture"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:text="Захват"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:backgroundTint="@color/accent"
+            android:layout_marginEnd="3dp" />
+
+        <Button
+            android:id="@+id/btnTestLoad"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:text="Загрузить скрин"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:backgroundTint="@color/accent_purple"
+            android:layout_marginStart="3dp" />
+
+    </LinearLayout>
+
+    <!-- ══════ РЯД 2: Пиксели / Решить / Сделать ══════ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="4dp">
+
+        <Button
+            android:id="@+id/btnTestDiag"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:text="Пиксели"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:backgroundTint="@color/accent_orange"
+            android:layout_marginEnd="3dp" />
+
+        <Button
+            android:id="@+id/btnTestSolve"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:text="Решить"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:backgroundTint="@color/accent_green"
+            android:layout_marginHorizontal="3dp" />
+
+        <Button
+            android:id="@+id/btnTestExecute"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:text="Сделать"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:backgroundTint="@color/accent_red"
+            android:layout_marginStart="3dp" />
+
+    </LinearLayout>
+
+    <!-- ══════ ПРЕВЬЮ СКРИНШОТА ══════ -->
+    <ImageView
+        android:id="@+id/ivTestPreview"
+        android:layout_width="match_parent"
+        android:layout_height="200dp"
+        android:background="@color/bg_card"
+        android:scaleType="fitCenter"
+        android:layout_marginTop="6dp" />
+
+    <!-- ══════ ПОЛЕ + ФИГУРЫ ══════ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="6dp">
+
+        <TextView
+            android:id="@+id/tvTestBoard"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/text_primary"
+            android:textSize="9sp"
+            android:fontFamily="monospace"
+            android:background="@color/bg_card"
+            android:padding="6dp"
+            android:text="Поле..."
+            android:layout_marginEnd="4dp" />
+
+        <TextView
+            android:id="@+id/tvTestPieces"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/accent_orange"
+            android:textSize="9sp"
+            android:fontFamily="monospace"
+            android:background="@color/bg_card"
+            android:padding="6dp"
+            android:text="Фигуры..." />
+
+    </LinearLayout>
+
+    <!-- ══════ ЛОГ ══════ -->
+    <ScrollView
+        android:id="@+id/svSolution"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="6dp">
+
+        <TextView
+            android:id="@+id/tvTestSolution"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_log"
+            android:textSize="9sp"
+            android:fontFamily="monospace"
+            android:background="@color/bg_card"
+            android:padding="8dp"
+            android:text="@string/test_hint" />
+
+    </ScrollView>
+
+    <Button
+        android:id="@+id/btnTestBack"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:text="Назад"
+        android:textAllCaps="false"
+        android:backgroundTint="@color/bg_input"
+        android:textColor="@color/text_secondary"
+        android:layout_marginTop="4dp" />
+
+</LinearLayout>

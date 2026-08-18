@@ -1,0 +1,95 @@
+package com.bbbot.autoplayer.core;
+
+public class BoardState {
+    public int[][] cells = new int[8][8]; // 0=пусто, 1=занято
+
+    public BoardState() {}
+
+    public BoardState(int[][] src) {
+        for (int r = 0; r < 8; r++)
+            System.arraycopy(src[r], 0, cells[r], 0, 8);
+    }
+
+    public BoardState copy() {
+        return new BoardState(cells);
+    }
+
+    public int emptyCount() {
+        int count = 0;
+        for (int r = 0; r < 8; r++)
+            for (int c = 0; c < 8; c++)
+                if (cells[r][c] == 0) count++;
+        return count;
+    }
+
+    public int filledCount() {
+        return 64 - emptyCount();
+    }
+
+    public boolean canPlace(Piece piece, int startR, int startC) {
+        for (int r = 0; r < piece.rows; r++) {
+            for (int c = 0; c < piece.cols; c++) {
+                if (piece.shape[r][c] == 1) {
+                    int br = startR + r;
+                    int bc = startC + c;
+                    if (br < 0 || br >= 8 || bc < 0 || bc >= 8) return false;
+                    if (cells[br][bc] == 1) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public void place(Piece piece, int startR, int startC) {
+        for (int r = 0; r < piece.rows; r++)
+            for (int c = 0; c < piece.cols; c++)
+                if (piece.shape[r][c] == 1)
+                    cells[startR + r][startC + c] = 1;
+    }
+
+    /**
+     * Очистка полных линий, возвращает количество
+     */
+    public int clearLines() {
+        boolean[] fullRows = new boolean[8];
+        boolean[] fullCols = new boolean[8];
+        int cleared = 0;
+
+        for (int r = 0; r < 8; r++) {
+            boolean full = true;
+            for (int c = 0; c < 8; c++)
+                if (cells[r][c] == 0) { full = false; break; }
+            if (full) { fullRows[r] = true; cleared++; }
+        }
+
+        for (int c = 0; c < 8; c++) {
+            boolean full = true;
+            for (int r = 0; r < 8; r++)
+                if (cells[r][c] == 0) { full = false; break; }
+            if (full) { fullCols[c] = true; cleared++; }
+        }
+
+        for (int r = 0; r < 8; r++)
+            if (fullRows[r])
+                for (int c = 0; c < 8; c++) cells[r][c] = 0;
+
+        for (int c = 0; c < 8; c++)
+            if (fullCols[c])
+                for (int r = 0; r < 8; r++) cells[r][c] = 0;
+
+        return cleared;
+    }
+
+    public String toAscii() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("  01234567\n");
+        for (int r = 0; r < 8; r++) {
+            sb.append(r).append(" ");
+            for (int c = 0; c < 8; c++) {
+                sb.append(cells[r][c] == 1 ? "██" : "░░");
+            }
+            sb.append("\n");
+        }
+        return sb.toString();
+    }
+}

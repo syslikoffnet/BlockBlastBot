@@ -1,0 +1,267 @@
+package com.bbbot.autoplayer.util;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Log;
+
+public class CalibrationData {
+    private static final String TAG = "CalibData";
+    private static final String PREFS = "bbbot_calibration";
+
+    // ═══════════════════════════════════════════════════════════════
+    //  ПОЛЕ 8x8
+    // ═══════════════════════════════════════════════════════════════
+    public int gridX = 36;
+    public int gridY = 530;
+    public int cellSize = 131;
+    public int cellGap = 3;
+
+    // ═══════════════════════════════════════════════════════════════
+    //  ЗОНА ФИГУР (центры слотов — куда касаемся при перетаскивании)
+    // ═══════════════════════════════════════════════════════════════
+    public int piecesY = 1750;
+    public int piece1X = 180;
+    public int piece2X = 540;
+    public int piece3X = 900;
+    public int pieceAreaW = 280;
+    public int pieceAreaH = 280;
+    public int pieceCellSize = 50;
+
+    // ═══════════════════════════════════════════════════════════════
+    //  СТАРЫЙ ХОТБАР (общая зона)
+    //  Оставлен для обратной совместимости со старыми калибровками /
+    //  экспортированным JSON. Больше не используется анализатором,
+    //  который перешёл на массивы slotX/Y/W/H/Cols/Rows.
+    // ═══════════════════════════════════════════════════════════════
+    public int hotbarX = 0;
+    public int hotbarY = 0;
+    public int hotbarW = 0;
+    public int hotbarH = 0;
+    public int hotbarCols = 15;
+    public int hotbarRows = 5;
+
+    // ═══════════════════════════════════════════════════════════════
+    //  СЛОТЫ ХОТБАРА — 3 независимые зоны, у каждой своя сетка
+    //  Индексация: 0 = левый, 1 = средний, 2 = правый
+    // ═══════════════════════════════════════════════════════════════
+    public int[] slotX = {0, 0, 0};
+    public int[] slotY = {0, 0, 0};
+    public int[] slotW = {0, 0, 0};
+    public int[] slotH = {0, 0, 0};
+    public int[] slotCols = {5, 5, 5};
+    public int[] slotRows = {5, 5, 5};
+
+    // ═══════════════════════════════════════════════════════════════
+    //  ЦВЕТА И ПРОЧЕЕ
+    // ═══════════════════════════════════════════════════════════════
+    public int emptyR = 42, emptyG = 42, emptyB = 74;
+    public int colorThreshold = 55;
+
+    // Смещение пальца при перетаскивании (Block Blast специфика)
+    public int dragOffsetY = 120;
+
+    // Размер экрана
+    public int screenW = 1080;
+    public int screenH = 2400;
+
+    // ═══════════════════════════════════════════════════════════════
+    //  SAVE
+    // ═══════════════════════════════════════════════════════════════
+    public void save(Context ctx) {
+        SharedPreferences.Editor e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+        // Поле
+        e.putInt("gridX", gridX);
+        e.putInt("gridY", gridY);
+        e.putInt("cellSize", cellSize);
+        e.putInt("cellGap", cellGap);
+        // Фигуры (слоты для перетаскивания)
+        e.putInt("piecesY", piecesY);
+        e.putInt("piece1X", piece1X);
+        e.putInt("piece2X", piece2X);
+        e.putInt("piece3X", piece3X);
+        e.putInt("pieceAreaW", pieceAreaW);
+        e.putInt("pieceAreaH", pieceAreaH);
+        e.putInt("pieceCellSize", pieceCellSize);
+        // Старый хотбар (для обратной совместимости)
+        e.putInt("hotbarX", hotbarX);
+        e.putInt("hotbarY", hotbarY);
+        e.putInt("hotbarW", hotbarW);
+        e.putInt("hotbarH", hotbarH);
+        e.putInt("hotbarCols", hotbarCols);
+        e.putInt("hotbarRows", hotbarRows);
+        // Слоты хотбара (по индексу)
+        for (int i = 0; i < 3; i++) {
+            e.putInt("slot" + i + "X", slotX[i]);
+            e.putInt("slot" + i + "Y", slotY[i]);
+            e.putInt("slot" + i + "W", slotW[i]);
+            e.putInt("slot" + i + "H", slotH[i]);
+            e.putInt("slot" + i + "Cols", slotCols[i]);
+            e.putInt("slot" + i + "Rows", slotRows[i]);
+        }
+        // Цвета
+        e.putInt("emptyR", emptyR);
+        e.putInt("emptyG", emptyG);
+        e.putInt("emptyB", emptyB);
+        e.putInt("colorThreshold", colorThreshold);
+        // Прочее
+        e.putInt("dragOffsetY", dragOffsetY);
+        e.putInt("screenW", screenW);
+        e.putInt("screenH", screenH);
+        e.putBoolean("calibrated", true);
+        e.apply();
+        Log.i(TAG, "Calibration saved");
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    //  LOAD
+    // ═══════════════════════════════════════════════════════════════
+    public boolean load(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (!sp.getBoolean("calibrated", false)) return false;
+        // Поле
+        gridX = sp.getInt("gridX", gridX);
+        gridY = sp.getInt("gridY", gridY);
+        cellSize = sp.getInt("cellSize", cellSize);
+        cellGap = sp.getInt("cellGap", cellGap);
+        // Фигуры (слоты для перетаскивания)
+        piecesY = sp.getInt("piecesY", piecesY);
+        piece1X = sp.getInt("piece1X", piece1X);
+        piece2X = sp.getInt("piece2X", piece2X);
+        piece3X = sp.getInt("piece3X", piece3X);
+        pieceAreaW = sp.getInt("pieceAreaW", pieceAreaW);
+        pieceAreaH = sp.getInt("pieceAreaH", pieceAreaH);
+        pieceCellSize = sp.getInt("pieceCellSize", pieceCellSize);
+        // Старый хотбар (сохраняется для совместимости)
+        hotbarX = sp.getInt("hotbarX", hotbarX);
+        hotbarY = sp.getInt("hotbarY", hotbarY);
+        hotbarW = sp.getInt("hotbarW", hotbarW);
+        hotbarH = sp.getInt("hotbarH", hotbarH);
+        hotbarCols = sp.getInt("hotbarCols", hotbarCols);
+        hotbarRows = sp.getInt("hotbarRows", hotbarRows);
+        // Слоты хотбара
+        for (int i = 0; i < 3; i++) {
+            slotX[i] = sp.getInt("slot" + i + "X", 0);
+            slotY[i] = sp.getInt("slot" + i + "Y", 0);
+            slotW[i] = sp.getInt("slot" + i + "W", 0);
+            slotH[i] = sp.getInt("slot" + i + "H", 0);
+            slotCols[i] = sp.getInt("slot" + i + "Cols", 5);
+            slotRows[i] = sp.getInt("slot" + i + "Rows", 5);
+        }
+        // Цвета
+        emptyR = sp.getInt("emptyR", emptyR);
+        emptyG = sp.getInt("emptyG", emptyG);
+        emptyB = sp.getInt("emptyB", emptyB);
+        colorThreshold = sp.getInt("colorThreshold", colorThreshold);
+        // Прочее
+        dragOffsetY = sp.getInt("dragOffsetY", dragOffsetY);
+        screenW = sp.getInt("screenW", screenW);
+        screenH = sp.getInt("screenH", screenH);
+        Log.i(TAG, "Calibration loaded: grid=(" + gridX + "," + gridY + ") cell=" + cellSize
+                + " slots=[" + slotInfoShort(0) + " | " + slotInfoShort(1) + " | " + slotInfoShort(2) + "]");
+        return true;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    //  ПОМОЩНИКИ ПО ПОЛЮ
+    // ═══════════════════════════════════════════════════════════════
+    public int getCellCenterX(int col) {
+        return gridX + col * (cellSize + cellGap) + cellSize / 2;
+    }
+
+    public int getCellCenterY(int row) {
+        return gridY + row * (cellSize + cellGap) + cellSize / 2;
+    }
+
+    public int getPieceSlotX(int index) {
+        switch (index) {
+            case 0: return piece1X;
+            case 1: return piece2X;
+            case 2: return piece3X;
+            default: return piece2X;
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    //  ПОМОЩНИКИ ПО СТАРОМУ ХОТБАРУ (для совместимости)
+    // ═══════════════════════════════════════════════════════════════
+
+    public float hotbarCellW() {
+        return hotbarCols > 0 ? (float) hotbarW / hotbarCols : 0f;
+    }
+
+    public float hotbarCellH() {
+        return hotbarRows > 0 ? (float) hotbarH / hotbarRows : 0f;
+    }
+
+    public int getHotbarCellCenterX(int col) {
+        return (int) (hotbarX + (col + 0.5f) * hotbarCellW());
+    }
+
+    public int getHotbarCellCenterY(int row) {
+        return (int) (hotbarY + (row + 0.5f) * hotbarCellH());
+    }
+
+    public boolean isHotbarCalibrated() {
+        return hotbarW > 0 && hotbarH > 0 && hotbarCols > 0 && hotbarRows > 0;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    //  ПОМОЩНИКИ ПО СЛОТАМ ХОТБАРА (новое)
+    // ═══════════════════════════════════════════════════════════════
+
+    /** Проверка что слот [i] полностью откалиброван. */
+    public boolean isSlotCalibrated(int i) {
+        return i >= 0 && i < 3
+                && slotW[i] > 0 && slotH[i] > 0
+                && slotCols[i] > 0 && slotRows[i] > 0;
+    }
+
+    /** Есть ли хотя бы один откалиброванный слот. */
+    public boolean hasAnySlot() {
+        return isSlotCalibrated(0) || isSlotCalibrated(1) || isSlotCalibrated(2);
+    }
+
+    /** Ширина одной клетки слота [i] в пикселях (0 если не откалибровано). */
+    public float slotCellW(int i) {
+        if (!isSlotCalibrated(i)) return 0f;
+        return (float) slotW[i] / slotCols[i];
+    }
+
+    /** Высота одной клетки слота [i] в пикселях. */
+    public float slotCellH(int i) {
+        if (!isSlotCalibrated(i)) return 0f;
+        return (float) slotH[i] / slotRows[i];
+    }
+
+    /** Центр X клетки [col] в сетке слота [i]. */
+    public int getSlotCellCenterX(int i, int col) {
+        return (int) (slotX[i] + (col + 0.5f) * slotCellW(i));
+    }
+
+    /** Центр Y клетки [row] в сетке слота [i]. */
+    public int getSlotCellCenterY(int i, int row) {
+        return (int) (slotY[i] + (row + 0.5f) * slotCellH(i));
+    }
+
+    /** Краткая строка описания слота для логов. */
+    private String slotInfoShort(int i) {
+        if (!isSlotCalibrated(i)) return "S" + (i + 1) + "=none";
+        return "S" + (i + 1) + "=(" + slotX[i] + "," + slotY[i] + " "
+                + slotW[i] + "x" + slotH[i] + " " + slotCols[i] + "x" + slotRows[i] + ")";
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    //  DEBUG
+    // ═══════════════════════════════════════════════════════════════
+    @Override
+    public String toString() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Grid(").append(gridX).append(",").append(gridY).append(") cell=").append(cellSize)
+          .append(" pieces_y=").append(piecesY)
+          .append(" slots=(").append(piece1X).append(",").append(piece2X).append(",").append(piece3X).append(")");
+        for (int i = 0; i < 3; i++) {
+            sb.append("\n  ").append(slotInfoShort(i));
+        }
+        return sb.toString();
+    }
+}

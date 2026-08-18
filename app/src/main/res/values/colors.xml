@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_dark">#FF0D1117</color>
+    <color name="bg_card">#FF161B22</color>
+    <color name="bg_input">#FF21262D</color>
+    <color name="accent">#FF58A6FF</color>
+    <color name="accent_green">#FF3FB950</color>
+    <color name="accent_red">#FFFF7B72</color>
+    <color name="accent_orange">#FFD29922</color>
+    <color name="accent_purple">#FFBC8CFF</color>
+    <color name="text_primary">#FFF0F6FC</color>
+    <color name="text_secondary">#FF8B949E</color>
+    <color name="text_log">#FF39D353</color>
+    <color name="cell_empty">#FF1A1A2E</color>
+    <color name="cell_filled">#FFE94560</color>
+    <color name="cell_target">#FF00FF87</color>
+    <color name="grid_line">#FF30363D</color>
+</resources>

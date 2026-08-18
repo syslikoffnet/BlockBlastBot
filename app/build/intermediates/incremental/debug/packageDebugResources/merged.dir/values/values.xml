@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent">#FF58A6FF</color>
+    <color name="accent_green">#FF3FB950</color>
+    <color name="accent_orange">#FFD29922</color>
+    <color name="accent_purple">#FFBC8CFF</color>
+    <color name="accent_red">#FFFF7B72</color>
+    <color name="bg_card">#FF161B22</color>
+    <color name="bg_dark">#FF0D1117</color>
+    <color name="bg_input">#FF21262D</color>
+    <color name="cell_empty">#FF1A1A2E</color>
+    <color name="cell_filled">#FFE94560</color>
+    <color name="cell_target">#FF00FF87</color>
+    <color name="grid_line">#FF30363D</color>
+    <color name="text_log">#FF39D353</color>
+    <color name="text_primary">#FFF0F6FC</color>
+    <color name="text_secondary">#FF8B949E</color>
+    <string name="accessibility_description">Block Blast Bot — автоматически играет, анализируя экран</string>
+    <string name="app_name">BB Bot</string>
+    <string name="test_hint">Нажмите Захват чтобы начать.\n\nПорядок:\n1. Откройте Block Blast\n2. Вернитесь сюда\n3. Нажмите Захват\n4. Нажмите Пиксели для диагностики\n5. Настройте калибровку\n6. Нажмите Решить</string>
+    <style name="CalibActionBtn">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:paddingHorizontal">4dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#CCDDFF</item>
+    </style>
+    <style name="CalibDpadBtn">
+        <item name="android:layout_width">56dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingHorizontal">0dp</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:backgroundTint">#0D1828</item>
+        <item name="android:textColor">#90CAF9</item>
+    </style>
+    <style name="CalibSmallBtn">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:backgroundTint">#1A0A30</item>
+        <item name="android:textColor">#CC99FF</item>
+    </style>
+    <style name="Theme.BBBot" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorPrimaryVariant">#FF1F6FEB</item>
+        <item name="colorOnPrimary">@color/text_primary</item>
+        <item name="colorSecondary">@color/accent_green</item>
+        <item name="android:windowBackground">@color/bg_dark</item>
+        <item name="android:statusBarColor">@color/bg_dark</item>
+        <item name="android:navigationBarColor">@color/bg_dark</item>
+    </style>
+</resources>

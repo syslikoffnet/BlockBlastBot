@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="8dp"
+    android:background="#1a1a2e">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="🔧 Калибровка"
+        android:textColor="#e94560"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:layout_gravity="center"
+        android:layout_marginBottom="8dp" />
+
+    <Button
+        android:id="@+id/btnCapture"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:text="📸 Сделать скриншот"
+        android:backgroundTint="#0f3460" />
+
+    <ImageView
+        android:id="@+id/ivPreview"
+        android:layout_width="match_parent"
+        android:layout_height="300dp"
+        android:scaleType="fitCenter"
+        android:background="#000000"
+        android:layout_marginVertical="8dp" />
+
+    <TextView
+        android:id="@+id/tvCalibInfo"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Настройте параметры сетки"
+        android:textColor="#ffffff"
+        android:textSize="13sp"
+        android:layout_marginBottom="8dp" />
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Grid X:" android:textColor="#aaa" />
+    <SeekBar android:id="@+id/seekGridX"
+        android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Grid Y:" android:textColor="#aaa" />
+    <SeekBar android:id="@+id/seekGridY"
+        android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Cell Size:" android:textColor="#aaa" />
+    <SeekBar android:id="@+id/seekCellSize"
+        android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+    <Button
+        android:id="@+id/btnSaveCalib"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="💾 СОХРАНИТЬ КАЛИБРОВКУ"
+        android:backgroundTint="#e94560"
+        android:layout_marginTop="16dp" />
+
+</LinearLayout>

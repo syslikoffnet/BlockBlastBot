@@ -1,0 +1,204 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.bbbot.autoplayer"
+4    android:versionCode="1"
+5    android:versionName="2.0" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="33" />
+10
+11    <!-- ═══════════ РАЗРЕШЕНИЯ ═══════════ -->
+12
+13
+14    <!-- Плавающее окно поверх других приложений -->
+15    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+15-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:7:5-78
+15-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:7:22-75
+16
+17    <!-- Foreground service (постоянная работа в фоне) -->
+18    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+18-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:10:5-77
+18-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:10:22-74
+19    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+19-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:11:5-87
+19-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:11:22-84
+20
+21    <!-- Дополнительные разрешения -->
+22    <uses-permission android:name="android.permission.VIBRATE" />
+22-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:14:5-66
+22-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:14:22-63
+23    <uses-permission android:name="android.permission.WAKE_LOCK" />
+23-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:15:5-68
+23-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:15:22-65
+24    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+24-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:16:5-81
+24-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:16:22-78
+25
+26    <!-- Работа с файлами (для скриншотов) -->
+27    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+27-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:19:5-80
+27-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:19:22-77
+28    <uses-permission
+28-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:20:5-21:38
+29        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+29-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:20:22-78
+30        android:maxSdkVersion="28" />
+30-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:21:9-35
+31
+32    <!-- Уведомления (Android 13+) -->
+33    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+33-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:24:5-77
+33-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:24:22-74
+34    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+34-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:25:5-76
+34-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:25:22-73
+35
+36    <permission
+36-->[androidx.core:core:1.9.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/fb06a9ef3ae3290d9eeb21fbadf68136/transformed/core-1.9.0/AndroidManifest.xml:22:5-24:47
+37        android:name="com.bbbot.autoplayer.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+37-->[androidx.core:core:1.9.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/fb06a9ef3ae3290d9eeb21fbadf68136/transformed/core-1.9.0/AndroidManifest.xml:23:9-81
+38        android:protectionLevel="signature" />
+38-->[androidx.core:core:1.9.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/fb06a9ef3ae3290d9eeb21fbadf68136/transformed/core-1.9.0/AndroidManifest.xml:24:9-44
+39
+40    <uses-permission android:name="com.bbbot.autoplayer.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" /> <!-- ═══════════ ПРИЛОЖЕНИЕ ═══════════ -->
+40-->[androidx.core:core:1.9.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/fb06a9ef3ae3290d9eeb21fbadf68136/transformed/core-1.9.0/AndroidManifest.xml:26:5-97
+40-->[androidx.core:core:1.9.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/fb06a9ef3ae3290d9eeb21fbadf68136/transformed/core-1.9.0/AndroidManifest.xml:26:22-94
+41    <application
+41-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:29:5-90:19
+42        android:allowBackup="true"
+42-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:30:9-35
+43        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+43-->[androidx.core:core:1.9.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/fb06a9ef3ae3290d9eeb21fbadf68136/transformed/core-1.9.0/AndroidManifest.xml:28:18-86
+44        android:debuggable="true"
+45        android:extractNativeLibs="false"
+46        android:icon="@mipmap/ic_launcher"
+46-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:31:9-43
+47        android:label="@string/app_name"
+47-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:32:9-41
+48        android:requestLegacyExternalStorage="true"
+48-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:36:9-52
+49        android:roundIcon="@mipmap/ic_launcher_round"
+49-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:33:9-54
+50        android:supportsRtl="true"
+50-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:34:9-35
+51        android:theme="@style/Theme.BBBot" >
+51-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:35:9-43
+52
+53        <!-- ═══════════ АКТИВНОСТИ ═══════════ -->
+54
+55
+56        <!-- Главная активность -->
+57        <activity
+57-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:41:9-50:20
+58            android:name="com.bbbot.autoplayer.MainActivity"
+58-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:42:13-41
+59            android:exported="true"
+59-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:43:13-36
+60            android:launchMode="singleTop"
+60-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:44:13-43
+61            android:theme="@style/Theme.BBBot" >
+61-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:45:13-47
+62            <intent-filter>
+62-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:46:13-49:29
+63                <action android:name="android.intent.action.MAIN" />
+63-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:47:17-69
+63-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:47:25-66
+64
+65                <category android:name="android.intent.category.LAUNCHER" />
+65-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:48:17-77
+65-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:48:27-74
+66            </intent-filter>
+67        </activity>
+68
+69        <!-- Активность визуальной калибровки (тапы на скриншоте) -->
+70        <activity
+70-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:53:9-58:50
+71            android:name="com.bbbot.autoplayer.CalibrationOverlayActivity"
+71-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:54:13-55
+72            android:exported="false"
+72-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:55:13-37
+73            android:launchMode="singleTop"
+73-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:56:13-43
+74            android:screenOrientation="portrait"
+74-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:57:13-49
+75            android:theme="@style/Theme.BBBot" />
+75-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:58:13-47
+76
+77        <!-- Активность тестирования -->
+78        <activity
+78-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:61:9-65:50
+79            android:name="com.bbbot.autoplayer.TestActivity"
+79-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:62:13-41
+80            android:exported="false"
+80-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:63:13-37
+81            android:launchMode="singleTop"
+81-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:64:13-43
+82            android:theme="@style/Theme.BBBot" />
+82-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:65:13-47
+83
+84        <!-- ═══════════ СЕРВИСЫ ═══════════ -->
+85
+86
+87        <!-- Плавающее окно / основной сервис бота -->
+88        <service
+88-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:70:9-74:56
+89            android:name="com.bbbot.autoplayer.service.FloatingService"
+89-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:71:13-52
+90            android:enabled="true"
+90-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:73:13-35
+91            android:exported="false"
+91-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:72:13-37
+92            android:foregroundServiceType="dataSync" />
+92-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:74:13-53
+93
+94        <!-- Accessibility Service (для перехвата кнопок громкости) -->
+95        <service
+95-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:77:9-88:19
+96            android:name="com.bbbot.autoplayer.service.BotAccessibilityService"
+96-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:78:13-60
+97            android:exported="true"
+97-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:79:13-36
+98            android:label="@string/app_name"
+98-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:80:13-45
+99            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" >
+99-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:81:13-79
+100            <intent-filter>
+100-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:82:13-84:29
+101                <action android:name="android.accessibilityservice.AccessibilityService" />
+101-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:83:17-92
+101-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:83:25-89
+102            </intent-filter>
+103
+104            <meta-data
+104-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:85:13-87:64
+105                android:name="android.accessibilityservice"
+105-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:86:17-60
+106                android:resource="@xml/accessibility_config" />
+106-->/storage/emulated/0/AndroidIDEProjects/BlockBlastBot/app/src/main/AndroidManifest.xml:87:17-61
+107        </service>
+108
+109        <provider
+109-->[androidx.emoji2:emoji2:1.2.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/ee110627dc747553cb381ec6902f3379/transformed/emoji2-1.2.0/AndroidManifest.xml:24:9-32:20
+110            android:name="androidx.startup.InitializationProvider"
+110-->[androidx.emoji2:emoji2:1.2.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/ee110627dc747553cb381ec6902f3379/transformed/emoji2-1.2.0/AndroidManifest.xml:25:13-67
+111            android:authorities="com.bbbot.autoplayer.androidx-startup"
+111-->[androidx.emoji2:emoji2:1.2.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/ee110627dc747553cb381ec6902f3379/transformed/emoji2-1.2.0/AndroidManifest.xml:26:13-68
+112            android:exported="false" >
+112-->[androidx.emoji2:emoji2:1.2.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/ee110627dc747553cb381ec6902f3379/transformed/emoji2-1.2.0/AndroidManifest.xml:27:13-37
+113            <meta-data
+113-->[androidx.emoji2:emoji2:1.2.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/ee110627dc747553cb381ec6902f3379/transformed/emoji2-1.2.0/AndroidManifest.xml:29:13-31:52
+114                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+114-->[androidx.emoji2:emoji2:1.2.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/ee110627dc747553cb381ec6902f3379/transformed/emoji2-1.2.0/AndroidManifest.xml:30:17-75
+115                android:value="androidx.startup" />
+115-->[androidx.emoji2:emoji2:1.2.0] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/ee110627dc747553cb381ec6902f3379/transformed/emoji2-1.2.0/AndroidManifest.xml:31:17-49
+116            <meta-data
+116-->[androidx.lifecycle:lifecycle-process:2.4.1] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/f4a706b54172bd38c2b5f9afc780f8bc/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:31:13-33:52
+117                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+117-->[androidx.lifecycle:lifecycle-process:2.4.1] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/f4a706b54172bd38c2b5f9afc780f8bc/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:32:17-78
+118                android:value="androidx.startup" />
+118-->[androidx.lifecycle:lifecycle-process:2.4.1] /data/user/0/com.tom.rv2ide/files/home/.gradle/caches/9.0.0/transforms/f4a706b54172bd38c2b5f9afc780f8bc/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:33:17-49
+119        </provider>
+120    </application>
+121
+122</manifest>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">BB Bot</string>
+    <string name="accessibility_description">Block Blast Bot — автоматически играет, анализируя экран</string>
+    <string name="test_hint">Нажмите Захват чтобы начать.\n\nПорядок:\n1. Откройте Block Blast\n2. Вернитесь сюда\n3. Нажмите Захват\n4. Нажмите Пиксели для диагностики\n5. Настройте калибровку\n6. Нажмите Решить</string>
+</resources>
