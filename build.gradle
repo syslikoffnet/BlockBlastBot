@@ -1,3 +1,11 @@
 plugins {
-    id 'com.android.application' version '8.13.0' apply false
+    // AGP 8.13.x is the newest plugin line compatible with the required exact Gradle 9.0.0 wrapper.
+    id 'com.android.application' version '8.13.2' apply false
+}
+
+// Keep `./gradlew wrapper` from silently moving the repository above or below 9.0.0.
+tasks.named('wrapper') {
+    gradleVersion = '9.0.0'
+    distributionType = org.gradle.api.tasks.wrapper.Wrapper.DistributionType.BIN
+    distributionSha256Sum = '8fad3d78296ca518113f3d29016617c7f9367dc005f932bd9d93bf45ba46072b'
 }

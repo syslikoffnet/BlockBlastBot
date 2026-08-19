@@ -3,26 +3,31 @@ plugins {
 }
 
 android {
-    namespace 'com.bbbot.autoplayer'
-    compileSdk 33
+    namespace = 'com.bbbot.autoplayer'
+    compileSdk = 33
 
     defaultConfig {
-        applicationId "com.bbbot.autoplayer"
-        minSdk 26
-        targetSdk 33
-        versionCode 3
-        versionName "3.1"
+        applicationId = 'com.bbbot.autoplayer'
+        minSdk = 26
+        targetSdk = 33
+        versionCode = 3
+        versionName = '3.1'
     }
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled = false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_11
-        targetCompatibility JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
     }
 }
 

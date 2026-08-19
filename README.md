@@ -100,10 +100,12 @@
 
 `app/src/test` покрывает светлую/тёмную тему, текстуры, частицы, геометрию, перспективу, распознавание фигур, полную линию и проверку точного/неисполненного/смещённого хода.
 
-Сборка зафиксирована на совместимой паре **AGP 8.13 / Gradle 8.13** и JDK 17.
+Сборка жёстко зафиксирована на **Gradle 9.0.0** (ни выше, ни ниже), **AGP 8.13.2** и JDK 17. `settings.gradle` останавливает сборку при любой другой версии Gradle, а Wrapper проверяет официальный SHA-256 дистрибутива. Полная фиксация toolchain описана в [`docs/GRADLE_9.md`](docs/GRADLE_9.md).
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./scripts/verify-gradle-9.sh
+./gradlew --version
+./gradlew clean testDebugUnitTest assembleDebug
 ```
 
 ## Ограничение
