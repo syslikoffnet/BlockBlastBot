@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.net.Uri;
 import android.os.Bundle;
@@ -17,6 +18,7 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -24,7 +26,12 @@ import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.bbbot.autoplayer.core.BoardGeometry;
+import com.bbbot.autoplayer.core.BoardGeometryDetector;
+import com.bbbot.autoplayer.core.Piece;
+import com.bbbot.autoplayer.core.ScreenAnalyzer;
 import com.bbbot.autoplayer.util.CalibrationData;
+import com.bbbot.autoplayer.util.GameIntegration;
 import com.bbbot.autoplayer.util.RootShell;
 import com.bbbot.autoplayer.util.ScreenCapture;
 
@@ -44,11 +51,15 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
 
     // === UI ===
     private ImageView ivScreen;
-    private TextView tvInstruction, tvInfo, tvStatus, tvPieceArea;
+    private TextView tvInstruction, tvInfo, tvStatus, tvProgress;
+    private TextView tvPieceArea, tvDragLift, tvDragX, tvDragDuration;
     private Button btnCapture, btnLoad, btnReset, btnSave, btnCancel;
     private Button btnUp, btnDown, btnLeft, btnRight;
     private Button btnUndo, btnRedo, btnAutoDetect, btnMore;
-    private SeekBar seekPieceArea;
+    private Button btnValidate, btnToggleAdvanced, btnNudgeStep;
+    private final Button[] pointButtons = new Button[7];
+    private LinearLayout panelAdvanced;
+    private SeekBar seekPieceArea, seekDragLift, seekDragX, seekDragDuration;
 
     // === Model ===
     private final CalibrationData cal = new CalibrationData();
@@ -58,13 +69,21 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
     private PointF ptTopLeft, ptTopRight, ptBottomLeft, ptBottomRight;
     private PointF ptPiece1, ptPiece2, ptPiece3;
 
-    private int activePointId = -1; // 1..7
+    private int activePointId = 1; // 1..7
     private PointF draggingPoint = null;
+    private State dragStartState;
+    private int nudgeStep = 1;
+    private boolean lastValidationPassed;
+    private float lastValidationConfidence;
+    private float autoDetectionConfidence;
 
     // === Zoom / Pan ===
     private final Matrix imageMatrix = new Matrix();
     private ScaleGestureDetector scaleDetector;
     private float lastTouchX, lastTouchY;
+    private float touchDownX, touchDownY;
+    private int touchHitPoint;
+    private boolean touchMoved;
     private boolean isPanning = false;
     private boolean isScaling = false;
 
@@ -85,7 +104,7 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         cal.load(this);
         new Thread(RootShell::init).start();
         vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-        setupSeekbar();
+        setupPrecisionControls();
         setupZoomPan();
         setupTouchHandler();
         setupButtons();
@@ -105,6 +124,12 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         tvInstruction = findViewById(R.id.tvCalibInstruction);
         tvInfo = findViewById(R.id.tvCalibInfo);
         tvStatus = findViewById(R.id.tvCalibStatus);
+        tvProgress = findViewById(R.id.tvCalibProgress);
+        tvPieceArea = findViewById(R.id.tvPieceArea);
+        tvDragLift = findViewById(R.id.tvDragLift);
+        tvDragX = findViewById(R.id.tvDragX);
+        tvDragDuration = findViewById(R.id.tvDragDuration);
+
         btnCapture = findViewById(R.id.btnCalibCapture);
         btnLoad = findViewById(R.id.btnCalibLoad);
         btnReset = findViewById(R.id.btnCalibReset);
@@ -114,62 +139,124 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         btnDown = findViewById(R.id.btnFineDown);
         btnLeft = findViewById(R.id.btnFineLeft);
         btnRight = findViewById(R.id.btnFineRight);
-        seekPieceArea = findViewById(R.id.seekPieceArea);
-        tvPieceArea = findViewById(R.id.tvPieceArea);
         btnUndo = findViewById(R.id.btnCalibUndo);
         btnRedo = findViewById(R.id.btnCalibRedo);
         btnAutoDetect = findViewById(R.id.btnCalibAutoDetect);
         btnMore = findViewById(R.id.btnCalibMore);
+        btnValidate = findViewById(R.id.btnCalibValidate);
+        btnToggleAdvanced = findViewById(R.id.btnToggleAdvanced);
+        btnNudgeStep = findViewById(R.id.btnNudgeStep);
+        panelAdvanced = findViewById(R.id.panelAdvanced);
 
-        // Скрываем всё что связано с хотбаром/слотами
-        hideIfExists(R.id.tvHotbarInfo);
-        hideIfExists(R.id.btnHotColsPlus);
-        hideIfExists(R.id.btnHotColsMinus);
-        hideIfExists(R.id.btnHotRowsPlus);
-        hideIfExists(R.id.btnHotRowsMinus);
-        hideIfExists(R.id.btnHotSlotSwitch);
+        seekPieceArea = findViewById(R.id.seekPieceArea);
+        seekDragLift = findViewById(R.id.seekDragLift);
+        seekDragX = findViewById(R.id.seekDragX);
+        seekDragDuration = findViewById(R.id.seekDragDuration);
+
+        pointButtons[0] = findViewById(R.id.btnPoint1);
+        pointButtons[1] = findViewById(R.id.btnPoint2);
+        pointButtons[2] = findViewById(R.id.btnPoint3);
+        pointButtons[3] = findViewById(R.id.btnPoint4);
+        pointButtons[4] = findViewById(R.id.btnPoint5);
+        pointButtons[5] = findViewById(R.id.btnPoint6);
+        pointButtons[6] = findViewById(R.id.btnPoint7);
     }
 
-    private void hideIfExists(int id) {
-        View v = findViewById(id);
-        if (v != null) v.setVisibility(View.GONE);
-    }
+    private void setupPrecisionControls() {
+        float cell = Math.max(1f, cal.toBoardGeometry().averageCellSize());
 
-    private void setupSeekbar() {
-        seekPieceArea.setMax(400);
-        int cur = Math.max(50, cal.pieceAreaW);
-        seekPieceArea.setProgress(cur);
-        tvPieceArea.setText("Зона: " + cur + "px");
-        seekPieceArea.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean u) {
-                if (p < 50) p = 50;
-                cal.pieceAreaW = p; cal.pieceAreaH = p; cal.pieceCellSize = p / 5;
-                tvPieceArea.setText("Зона: " + p + "px");
-                redraw();
+        seekPieceArea.setMax(800);
+        seekPieceArea.setProgress(clamp(Math.max(50, cal.pieceAreaW), 0, 800));
+
+        seekDragLift.setMax(45); // 1.0 .. 5.5 cells
+        seekDragLift.setProgress(clamp(Math.round((-cal.dragOffsetY / cell - 1f) * 10f), 0, 45));
+
+        seekDragX.setMax(40); // -2.0 .. +2.0 cells
+        seekDragX.setProgress(clamp(Math.round(cal.dragOffsetX / cell * 10f) + 20, 0, 40));
+
+        seekDragDuration.setMax(850); // 350 .. 1200 ms
+        seekDragDuration.setProgress(clamp(cal.dragDurationMs - 350, 0, 850));
+
+        SeekBar.OnSeekBarChangeListener listener = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                applyPrecisionControls();
+                if (fromUser) invalidateValidation();
             }
-            @Override public void onStartTrackingTouch(SeekBar sb) {}
-            @Override public void onStopTrackingTouch(SeekBar sb) { hapticTick(); }
-        });
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { hapticTick(); }
+        };
+        seekPieceArea.setOnSeekBarChangeListener(listener);
+        seekDragLift.setOnSeekBarChangeListener(listener);
+        seekDragX.setOnSeekBarChangeListener(listener);
+        seekDragDuration.setOnSeekBarChangeListener(listener);
+        applyPrecisionControls();
+    }
+
+    private void syncPrecisionControlsFromCalibration() {
+        float cell = Math.max(1f, cal.toBoardGeometry().averageCellSize());
+        int area = clamp(Math.max(50, cal.pieceAreaW), 0, 800);
+        int lift = clamp(Math.round((-cal.dragOffsetY / cell - 1f) * 10f), 0, 45);
+        int horizontal = clamp(Math.round(cal.dragOffsetX / cell * 10f) + 20, 0, 40);
+        int duration = clamp(cal.dragDurationMs - 350, 0, 850);
+        seekPieceArea.setProgress(area);
+        seekDragLift.setProgress(lift);
+        seekDragX.setProgress(horizontal);
+        seekDragDuration.setProgress(duration);
+        applyPrecisionControls();
+    }
+
+    private void applyPrecisionControls() {
+        int area = Math.max(50, seekPieceArea.getProgress());
+        cal.pieceAreaW = area;
+        cal.pieceAreaH = area;
+        float cell = Math.max(1f, cal.toBoardGeometry().averageCellSize());
+        cal.pieceCellSize = Math.max(8, Math.round(cell * 0.48f));
+        float liftCells = 1f + seekDragLift.getProgress() / 10f;
+        float xCells = (seekDragX.getProgress() - 20) / 10f;
+        cal.dragOffsetY = -Math.round(cell * liftCells);
+        cal.dragOffsetX = Math.round(cell * xCells);
+        cal.dragDurationMs = 350 + seekDragDuration.getProgress();
+
+        tvPieceArea.setText("Зона фигур: " + area + " px · шаг ≈" + cal.pieceCellSize + " px");
+        tvDragLift.setText("Подъём над пальцем: " + String.format("%.1f", liftCells) + " клетки");
+        tvDragX.setText("Горизонтальная поправка: " + String.format("%+.1f", xCells) + " клетки");
+        tvDragDuration.setText("Длительность жеста: " + cal.dragDurationMs + " мс");
+        redraw();
     }
 
     private void setupButtons() {
-        btnCapture.setOnClickListener(v -> { hapticTick(); doCapture(); });
+        btnCapture.setOnClickListener(v -> { hapticTick(); showCaptureDelayMenu(); });
         btnLoad.setOnClickListener(v -> { hapticTick(); showLoadMenu(); });
         btnReset.setOnClickListener(v -> { hapticTick(); confirmReset(); });
         btnSave.setOnClickListener(v -> { hapticTick(); saveCalibration(); });
         btnCancel.setOnClickListener(v -> { hapticTick(); confirmCancel(); });
-        btnUp.setOnClickListener(v -> nudge(0, -1));
-        btnDown.setOnClickListener(v -> nudge(0, 1));
-        btnLeft.setOnClickListener(v -> nudge(-1, 0));
-        btnRight.setOnClickListener(v -> nudge(1, 0));
-        btnUp.setOnLongClickListener(v -> { nudge(0, -10); return true; });
-        btnDown.setOnLongClickListener(v -> { nudge(0, 10); return true; });
-        btnLeft.setOnLongClickListener(v -> { nudge(-10, 0); return true; });
-        btnRight.setOnLongClickListener(v -> { nudge(10, 0); return true; });
-        btnUndo.setOnClickListener(v -> { hapticTick(); undo(); });
-        btnRedo.setOnClickListener(v -> { hapticTick(); redo(); });
+        btnUp.setOnClickListener(v -> nudge(0, -nudgeStep));
+        btnDown.setOnClickListener(v -> nudge(0, nudgeStep));
+        btnLeft.setOnClickListener(v -> nudge(-nudgeStep, 0));
+        btnRight.setOnClickListener(v -> nudge(nudgeStep, 0));
+        btnUp.setOnLongClickListener(v -> { nudge(0, -nudgeStep * 10); return true; });
+        btnDown.setOnLongClickListener(v -> { nudge(0, nudgeStep * 10); return true; });
+        btnLeft.setOnLongClickListener(v -> { nudge(-nudgeStep * 10, 0); return true; });
+        btnRight.setOnLongClickListener(v -> { nudge(nudgeStep * 10, 0); return true; });
+        btnUndo.setOnClickListener(v -> { hapticTick(); undo(); invalidateValidation(); });
+        btnRedo.setOnClickListener(v -> { hapticTick(); redo(); invalidateValidation(); });
         btnAutoDetect.setOnClickListener(v -> { hapticTick(); autoDetect(); });
         btnMore.setOnClickListener(v -> { hapticTick(); showMoreMenu(); });
+        btnValidate.setOnClickListener(v -> { hapticTick(); validateCalibration(); });
+        btnToggleAdvanced.setOnClickListener(v -> {
+            boolean show = panelAdvanced.getVisibility() != View.VISIBLE;
+            panelAdvanced.setVisibility(show ? View.VISIBLE : View.GONE);
+            btnToggleAdvanced.setText(show ? "Скрыть" : "Точность");
+        });
+        btnNudgeStep.setOnClickListener(v -> {
+            nudgeStep = nudgeStep == 1 ? 5 : (nudgeStep == 5 ? 10 : 1);
+            btnNudgeStep.setText("Шаг " + nudgeStep + " px");
+            hapticTick();
+        });
+        for (int index = 0; index < pointButtons.length; index++) {
+            final int pointId = index + 1;
+            pointButtons[index].setOnClickListener(v -> selectPoint(pointId));
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -237,33 +324,40 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
             scaleDetector.onTouchEvent(event);
             if (event.getPointerCount() > 1 || isScaling) {
                 draggingPoint = null;
+                dragStartState = null;
                 isPanning = false;
                 return true;
             }
-            PointF img = touchToImage(event.getX(), event.getY());
+            PointF imagePoint = touchToImage(event.getX(), event.getY());
             switch (event.getAction() & MotionEvent.ACTION_MASK) {
                 case MotionEvent.ACTION_DOWN:
-                    lastTouchX = event.getX(); lastTouchY = event.getY();
-                    if (img != null) {
-                        int hit = hitTestPoint(img);
-                        if (hit > 0) {
-                            activePointId = hit;
-                            draggingPoint = img;
-                            hapticTick();
-                            redraw();
-                            return true;
-                        }
+                    lastTouchX = touchDownX = event.getX();
+                    lastTouchY = touchDownY = event.getY();
+                    touchMoved = false;
+                    touchHitPoint = imagePoint == null ? 0 : hitTestPoint(imagePoint);
+                    if (touchHitPoint > 0) {
+                        selectPoint(touchHitPoint);
+                        dragStartState = new State(this);
+                        draggingPoint = new PointF(imagePoint.x, imagePoint.y);
+                        isPanning = false;
+                    } else {
+                        draggingPoint = null;
+                        dragStartState = null;
+                        isPanning = getCurrentScale() > getFitScale() * 1.01f;
                     }
-                    isPanning = getCurrentScale() > getFitScale() * 1.01f;
                     return true;
 
                 case MotionEvent.ACTION_MOVE:
-                    if (draggingPoint != null && img != null) {
-                        draggingPoint = img;
-                        setPointById(activePointId, img);
+                    float totalDx = event.getX() - touchDownX;
+                    float totalDy = event.getY() - touchDownY;
+                    if (Math.abs(totalDx) > 6f || Math.abs(totalDy) > 6f) touchMoved = true;
+                    if (draggingPoint != null && imagePoint != null && touchMoved) {
+                        draggingPoint = imagePoint;
+                        setPointById(activePointId, imagePoint);
                         recalcFromPoints();
+                        invalidateValidation();
                         redraw();
-                    } else if (isPanning) {
+                    } else if (isPanning && touchMoved) {
                         float dx = event.getX() - lastTouchX;
                         float dy = event.getY() - lastTouchY;
                         imageMatrix.postTranslate(dx, dy);
@@ -275,17 +369,37 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
                     return true;
 
                 case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    if (draggingPoint != null) {
-                        pushHistory();
+                    if (draggingPoint != null && touchMoved) {
+                        pushHistory(dragStartState);
                         setPointById(activePointId, draggingPoint);
                         recalcFromPoints();
-                        draggingPoint = null;
+                        applyPrecisionControls();
+                        invalidateValidation();
                         hapticSuccess();
-                        updateUI();
-                        redraw();
+                    } else if (!touchMoved && touchHitPoint == 0 && imagePoint != null) {
+                        pushHistory();
+                        setPointById(activePointId, imagePoint);
+                        recalcFromPoints();
+                        applyPrecisionControls();
+                        invalidateValidation();
+                        hapticSuccess();
+                        selectNextMissingPoint();
                     }
+                    draggingPoint = null;
+                    dragStartState = null;
                     isPanning = false;
+                    updateUI();
+                    redraw();
+                    return true;
+
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragStartState != null) dragStartState.apply(this);
+                    draggingPoint = null;
+                    dragStartState = null;
+                    isPanning = false;
+                    recalcFromPoints();
+                    updateUI();
+                    redraw();
                     return true;
             }
             return true;
@@ -382,16 +496,41 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         }).start();
     }
 
-    private void doCapture() {
-        tvInstruction.setText("Захват...");
+    private void showCaptureDelayMenu() {
+        new AlertDialog.Builder(this)
+                .setTitle("Захват из Block Blast")
+                .setMessage("После выбора откроется игра. Перейдите в Classic 8×8 и не касайтесь экрана до снимка.")
+                .setItems(new String[]{"Через 2 секунды", "Через 3 секунды", "Через 5 секунд"},
+                        (dialog, which) -> captureFromGame(new int[]{2, 3, 5}[which]))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void captureFromGame(int delaySeconds) {
+        if (!GameIntegration.launch(this)) {
+            toast("Не удалось открыть официальное приложение Block Blast");
+            return;
+        }
+        tvInstruction.setText("Ждём " + delaySeconds + " с · откройте Classic и не двигайте экран");
+        btnCapture.setEnabled(false);
         new Thread(() -> {
-            try { Thread.sleep(200); } catch (Exception e) {}
-            Bitmap bmp = ScreenCapture.capture();
+            try {
+                Thread.sleep(delaySeconds * 1000L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            Bitmap bitmap = ScreenCapture.capture();
             runOnUiThread(() -> {
-                if (bmp == null) { tvInstruction.setText("❌ Root? Иначе — Загрузить"); return; }
-                onBitmapReady(bmp);
+                btnCapture.setEnabled(true);
+                if (bitmap == null) {
+                    tvInstruction.setText("Снимок не получен · проверьте root или загрузите PNG");
+                    return;
+                }
+                onBitmapReady(bitmap);
+                toast("Снимок готов · вернитесь в BB Bot");
             });
-        }).start();
+        }, "DelayedGameCapture").start();
     }
 
     private void onBitmapReady(Bitmap bmp) {
@@ -400,6 +539,11 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         cal.screenW = bmp.getWidth();
         cal.screenH = bmp.getHeight();
         resetPointsOnly();
+        undoStack.clear();
+        redoStack.clear();
+        lastValidationPassed = false;
+        lastValidationConfidence = 0f;
+        selectPoint(1);
         ivScreen.post(() -> { resetToFit(); redraw(); });
         updateUI();
         toast("✅ " + bmp.getWidth() + "×" + bmp.getHeight());
@@ -425,7 +569,12 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
     }
 
     private void pushHistory() {
-        undoStack.push(new State(this));
+        pushHistory(new State(this));
+    }
+
+    private void pushHistory(State state) {
+        if (state == null) return;
+        undoStack.push(state);
         if (undoStack.size() > HISTORY_LIMIT) undoStack.removeLast();
         redoStack.clear();
         updateUI();
@@ -436,6 +585,7 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         redoStack.push(new State(this));
         undoStack.pop().apply(this);
         recalcFromPoints();
+        applyPrecisionControls();
         updateUI(); redraw();
     }
 
@@ -444,26 +594,21 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         undoStack.push(new State(this));
         redoStack.pop().apply(this);
         recalcFromPoints();
+        applyPrecisionControls();
         updateUI(); redraw();
     }
 
     // ═══════════════════════════════════════════════════════════════
     //  🎯 РАБОЧАЯ АВТОКАЛИБРОВКА
     //
-    //  Стратегия — простая и надёжная:
-    //  1. Берём весь bitmap в массив (быстро)
-    //  2. Определяем фон как медиану углов
-    //  3. По оси Y: находим ВЕРХНЮЮ и НИЖНЮЮ границу поля
-    //     (строки где много пикселей != фон)
-    //  4. По оси X: аналогично внутри найденной вертикальной полосы
-    //  5. Обрезаем зону хотбара: если высота > ширины *1.15,
-    //     то поле квадратное = ширина, а низ = поле+ширина
-    //  6. Snap-to-edge: каждый край уточняем по градиенту (±30px)
-    //  7. Центры фигур — 3 равномерные позиции ниже поля
+    //  Ищем арифметическую прогрессию из девяти вертикальных и девяти
+    //  горизонтальных границ. Цвет/яркость темы в решении не участвуют.
+    //  Кандидат проверяется на квадратность и поддержку обоих внешних краёв.
     // ═══════════════════════════════════════════════════════════════
     private void autoDetect() {
         if (screenshot == null) { toast("Загрузите скрин"); return; }
-        tvInstruction.setText("🔍 Ищу поле...");
+        setEditingEnabled(false);
+        tvInstruction.setText("Ищем периодическую сетку 8×8…");
         final Bitmap bmp = screenshot;
 
         new Thread(() -> {
@@ -471,22 +616,25 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
                 Rect field = detectField(bmp);
                 if (field == null) {
                     runOnUiThread(() -> {
-                        tvInstruction.setText("❌ Не нашёл поле — правьте вручную");
-                        toast("❌ Автодетект не сработал");
+                        setEditingEnabled(true);
+                        tvInstruction.setText("Поле не найдено · укажите точки вручную");
+                        toast("Автопоиск не прошёл проверку периодичности");
+                        updateUI();
                     });
                     return;
                 }
 
                 // Позиции фигур — ниже поля, 3 равные части
                 int fw = field.width();
-                int py = field.bottom + (int)(fw * 0.28f);
-                py = Math.min(py, bmp.getHeight() - fw / 6);
+                int py = field.bottom + (int)(fw * 0.30f);
+                py = Math.min(py, bmp.getHeight() - fw / 10);
                 final int pieceY = py;
                 final int px1 = field.left + fw / 6;
                 final int px2 = field.left + fw / 2;
                 final int px3 = field.right - fw / 6;
 
                 runOnUiThread(() -> {
+                    setEditingEnabled(true);
                     pushHistory();
                     ptTopLeft     = new PointF(field.left,  field.top);
                     ptTopRight    = new PointF(field.right, field.top);
@@ -496,186 +644,163 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
                     ptPiece2 = new PointF(px2, pieceY);
                     ptPiece3 = new PointF(px3, pieceY);
 
-                    // Автоподбор pieceAreaW
-                    int pa = Math.max(80, Math.min(300, fw / 4));
-                    cal.pieceAreaW = pa; cal.pieceAreaH = pa;
-                    cal.pieceCellSize = pa / 5;
+                    // Слот занимает примерно треть ширины поля. Пять блоков
+                    // должны целиком помещаться в область, иначе крайние клетки
+                    // длинной фигуры раньше обрезались.
+                    int pa = Math.max(90, Math.min(780, Math.round(fw / 3f * 0.94f)));
+                    cal.pieceAreaW = pa;
+                    cal.pieceAreaH = pa;
                     seekPieceArea.setProgress(pa);
+                    cal.pieceCellSize = Math.max(10, Math.round(fw / 8f * 0.48f));
 
                     recalcFromPoints();
+                    applyPrecisionControls();
+                    invalidateValidation();
+                    selectPoint(1);
                     updateUI();
                     redraw();
-                    toast("✨ Поле " + field.width() + "×" + field.height()
-                            + " клетка " + (field.width() / 8) + "px");
+                    toast("Поле " + field.width() + "×" + field.height()
+                            + " · confidence " + Math.round(autoDetectionConfidence * 100f) + "%");
                     hapticSuccess();
                 });
             } catch (Exception e) {
                 String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                runOnUiThread(() -> toast("❌ " + msg));
+                runOnUiThread(() -> {
+                    setEditingEnabled(true);
+                    toast("Ошибка автопоиска: " + msg);
+                    updateUI();
+                });
             }
         }).start();
     }
 
     /**
-     * Ядро детекции. Возвращает bounding-box поля 8×8.
+     * Ищет девять периодических границ сетки по градиентам. Абсолютный цвет
+     * фона здесь вообще не используется, поэтому светлая/тёмная тема и оттенок
+     * блоков не требуют отдельных порогов.
      */
     private Rect detectField(Bitmap bmp) {
-        int w = bmp.getWidth(), h = bmp.getHeight();
-        int[] pixels = new int[w * h];
-        bmp.getPixels(pixels, 0, w, 0, 0, w, h);
+        int width = bmp.getWidth();
+        int height = bmp.getHeight();
+        int[] pixels = new int[width * height];
+        bmp.getPixels(pixels, 0, width, 0, 0, width, height);
+        BoardGeometryDetector.Detection detection =
+                BoardGeometryDetector.detect(pixels, width, height);
+        autoDetectionConfidence = detection.confidence;
+        if (!detection.isUsable()) return null;
+        BoardGeometry geometry = detection.geometry;
+        return new Rect(Math.round(geometry.minX()), Math.round(geometry.minY()),
+                Math.round(geometry.maxX()), Math.round(geometry.maxY()));
+    }
 
-        // Фон — медиана 4 углов
-        int bg = medianCornerColor(pixels, w, h);
-
-        // Проекции: количество пикселей отличающихся от фона
-        // Работаем с шагом чтобы было быстро
-        int step = Math.max(2, w / 500);
-        int[] projY = new int[h];
-        int[] projX = new int[w];
-
-        int marginY = h / 20;
-        int marginX = w / 40;
-
-        for (int y = marginY; y < h - marginY; y += step) {
-            for (int x = marginX; x < w - marginX; x += step) {
-                int c = pixels[y * w + x];
-                if (colorDist(c, bg) > 45) {
-                    projY[y]++;
-                    projX[x]++;
+    private void validateCalibration() {
+        if (screenshot == null) {
+            toast("Сначала загрузите или сделайте снимок");
+            return;
+        }
+        if (!isFullyValid()) {
+            toast("Расставьте все 7 точек");
+            return;
+        }
+        recalcFromPoints();
+        applyPrecisionControls();
+        btnValidate.setEnabled(false);
+        setEditingEnabled(false);
+        tvInstruction.setText("Проверяем 64 клетки и три фигуры…");
+        Bitmap bitmap = screenshot;
+        CalibrationData validationCalibration = cal.copy();
+        new Thread(() -> {
+            try {
+            ScreenAnalyzer analyzer = new ScreenAnalyzer(validationCalibration);
+            boolean analyzed = analyzer.analyzeFromBitmap(bitmap);
+            int existingPieces = 0;
+            StringBuilder piecesReport = new StringBuilder();
+            for (int index = 0; index < 3; index++) {
+                Piece piece = analyzer.getPiece(index);
+                if (piece.exists) existingPieces++;
+                piecesReport.append("Фигура ").append(index + 1).append(": ")
+                        .append(piece.exists ? piece.signature() : "не найдена")
+                        .append(" · ").append(Math.round(piece.confidence * 100f)).append("%\n");
+            }
+            float confidence = analyzer.getAnalysisConfidence();
+            boolean passed = analyzed && analyzer.isReliable() && existingPieces == 3;
+            String report = "Поле: " + Math.round(analyzer.getBoardConfidence() * 100f) + "%\n"
+                    + piecesReport
+                    + "Стабильность: " + Math.round(analyzer.getTemporalStability() * 100f) + "%\n\n"
+                    + (passed ? "Все признаки согласованы."
+                    : "Нужен кадр с новой тройкой фигур либо ручная проверка точек.\nПричина: "
+                    + analyzer.getReliabilityReason());
+            runOnUiThread(() -> {
+                setEditingEnabled(true);
+                btnValidate.setEnabled(true);
+                lastValidationPassed = passed;
+                lastValidationConfidence = confidence;
+                if (passed) {
+                    BoardGeometry validatedGeometry = validationCalibration.toBoardGeometry();
+                    cal.setBoardCorners(validatedGeometry.topLeftX, validatedGeometry.topLeftY,
+                            validatedGeometry.topRightX, validatedGeometry.topRightY,
+                            validatedGeometry.bottomLeftX, validatedGeometry.bottomLeftY,
+                            validatedGeometry.bottomRightX, validatedGeometry.bottomRightY);
+                    cal.piece1X = validationCalibration.piece1X;
+                    cal.piece2X = validationCalibration.piece2X;
+                    cal.piece3X = validationCalibration.piece3X;
+                    cal.piecesY = validationCalibration.piecesY;
+                    cal.markValidated(confidence);
+                    restoreDotsFromCal();
+                    tvInstruction.setText("Проверка пройдена · можно сохранять");
+                    hapticSuccess();
+                } else {
+                    tvInstruction.setText("Проверка не пройдена · исправьте точки или снимок");
                 }
+                updateUI();
+                redraw();
+                new AlertDialog.Builder(this)
+                        .setTitle(passed ? "Калибровка подтверждена" : "Есть неоднозначность")
+                        .setMessage(report)
+                        .setPositiveButton("Закрыть", null)
+                        .show();
+            });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    setEditingEnabled(true);
+                    updateUI();
+                    new AlertDialog.Builder(this)
+                            .setTitle("Ошибка проверки")
+                            .setMessage(error.getMessage() == null
+                                    ? error.getClass().getSimpleName() : error.getMessage())
+                            .setPositiveButton("Закрыть", null)
+                            .show();
+                });
             }
-        }
-
-        // Ищем границы по Y (порог = 20% от максимума)
-        int maxY = 0; for (int v : projY) if (v > maxY) maxY = v;
-        if (maxY < 5) return null;
-        int thY = Math.max(3, maxY / 5);
-
-        int y0 = -1, y1 = -1;
-        for (int y = marginY; y < h - marginY; y++) if (projY[y] > thY) { y0 = y; break; }
-        for (int y = h - marginY - 1; y >= marginY; y--) if (projY[y] > thY) { y1 = y; break; }
-        if (y0 < 0 || y1 - y0 < h / 10) return null;
-
-        // Ищем границы по X, в пределах найденной Y-полосы
-        int[] projXin = new int[w];
-        for (int y = y0; y <= y1; y += step) {
-            for (int x = marginX; x < w - marginX; x += step) {
-                int c = pixels[y * w + x];
-                if (colorDist(c, bg) > 45) projXin[x]++;
-            }
-        }
-        int maxX = 0; for (int v : projXin) if (v > maxX) maxX = v;
-        if (maxX < 5) return null;
-        int thX = Math.max(3, maxX / 5);
-
-        int x0 = -1, x1 = -1;
-        for (int x = marginX; x < w - marginX; x++) if (projXin[x] > thX) { x0 = x; break; }
-        for (int x = w - marginX - 1; x >= marginX; x--) if (projXin[x] > thX) { x1 = x; break; }
-        if (x0 < 0 || x1 - x0 < w / 5) return null;
-
-        int fieldW = x1 - x0;
-        int fieldH = y1 - y0;
-
-        // Обрезаем хотбар: если высота больше ширины (значит поле+хотбар),
-        // то поле квадратное = ширина
-        int refinedY1;
-        if (fieldH > fieldW * 1.15f) {
-            refinedY1 = y0 + fieldW;
-        } else {
-            refinedY1 = y1;
-        }
-
-        // Snap каждого края по градиенту (±30 px)
-        int refTop    = refineHEdge(pixels, w, h, x0, x1, y0, 30);
-        int refBottom = refineHEdge(pixels, w, h, x0, x1, refinedY1, 30);
-        int refLeft   = refineVEdge(pixels, w, h, refTop, refBottom, x0, 30);
-        int refRight  = refineVEdge(pixels, w, h, refTop, refBottom, x1, 30);
-
-        // Гарантируем квадрат: берём мин.сторону, центрируем
-        int W = refRight - refLeft;
-        int H = refBottom - refTop;
-        int side = Math.min(W, H);
-        if (side < 100) return null;
-        int cx = (refLeft + refRight) / 2;
-        int cy = (refTop + refBottom) / 2;
-
-        return new Rect(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2);
+        }, "CalibrationValidation").start();
     }
 
-    /** Медиана цвета углов bitmap. */
-    private int medianCornerColor(int[] pixels, int w, int h) {
-        int[] corners = new int[9];
-        corners[0] = pixels[5 * w + 5];
-        corners[1] = pixels[5 * w + (w - 6)];
-        corners[2] = pixels[(h - 6) * w + 5];
-        corners[3] = pixels[(h - 6) * w + (w - 6)];
-        corners[4] = pixels[10 * w + w / 2];
-        corners[5] = pixels[(h - 11) * w + w / 2];
-        corners[6] = pixels[(h / 2) * w + 10];
-        corners[7] = pixels[(h / 2) * w + (w - 11)];
-        corners[8] = corners[0];
-
-        int[] rs = new int[9], gs = new int[9], bs = new int[9];
-        for (int i = 0; i < 9; i++) {
-            rs[i] = Color.red(corners[i]);
-            gs[i] = Color.green(corners[i]);
-            bs[i] = Color.blue(corners[i]);
-        }
-        java.util.Arrays.sort(rs);
-        java.util.Arrays.sort(gs);
-        java.util.Arrays.sort(bs);
-        return Color.rgb(rs[4], gs[4], bs[4]);
+    private void invalidateValidation() {
+        lastValidationPassed = false;
+        lastValidationConfidence = 0f;
     }
 
-    /** Уточняет горизонтальный край (top/bottom). */
-    private int refineHEdge(int[] pixels, int w, int h, int x0, int x1, int seedY, int radius) {
-        int y0 = Math.max(1, seedY - radius);
-        int y1 = Math.min(h - 2, seedY + radius);
-        int bestY = seedY;
-        double bestGrad = -1;
-        int cx = (x0 + x1) / 2;
-        int spanX = Math.min(80, (x1 - x0) / 2);
-
-        for (int y = y0; y <= y1; y++) {
-            double g = 0;
-            for (int dx = -spanX; dx <= spanX; dx += 4) {
-                int xx = Math.max(0, Math.min(w - 1, cx + dx));
-                int c1 = pixels[(y - 1) * w + xx];
-                int c2 = pixels[(y + 1) * w + xx];
-                g += colorDist(c1, c2);
-            }
-            if (g > bestGrad) { bestGrad = g; bestY = y; }
-        }
-        return bestY;
-    }
-
-    /** Уточняет вертикальный край (left/right). */
-    private int refineVEdge(int[] pixels, int w, int h, int yTop, int yBot, int seedX, int radius) {
-        int x0 = Math.max(1, seedX - radius);
-        int x1 = Math.min(w - 2, seedX + radius);
-        int bestX = seedX;
-        double bestGrad = -1;
-        int cy = (yTop + yBot) / 2;
-        int spanY = Math.min(80, (yBot - yTop) / 2);
-
-        for (int x = x0; x <= x1; x++) {
-            double g = 0;
-            for (int dy = -spanY; dy <= spanY; dy += 4) {
-                int yy = Math.max(0, Math.min(h - 1, cy + dy));
-                int c1 = pixels[yy * w + (x - 1)];
-                int c2 = pixels[yy * w + (x + 1)];
-                g += colorDist(c1, c2);
-            }
-            if (g > bestGrad) { bestGrad = g; bestX = x; }
-        }
-        return bestX;
-    }
-
-    private int colorDist(int c1, int c2) {
-        int dr = Color.red(c1) - Color.red(c2);
-        int dg = Color.green(c1) - Color.green(c2);
-        int db = Color.blue(c1) - Color.blue(c2);
-        return (int) Math.sqrt(dr * dr + dg * dg + db * db);
+    private void setEditingEnabled(boolean enabled) {
+        ivScreen.setEnabled(enabled);
+        btnCapture.setEnabled(enabled);
+        btnLoad.setEnabled(enabled);
+        btnAutoDetect.setEnabled(enabled && screenshot != null);
+        btnReset.setEnabled(enabled);
+        btnMore.setEnabled(enabled);
+        btnUndo.setEnabled(enabled && !undoStack.isEmpty());
+        btnRedo.setEnabled(enabled && !redoStack.isEmpty());
+        btnToggleAdvanced.setEnabled(enabled);
+        btnNudgeStep.setEnabled(enabled);
+        seekPieceArea.setEnabled(enabled);
+        seekDragLift.setEnabled(enabled);
+        seekDragX.setEnabled(enabled);
+        seekDragDuration.setEnabled(enabled);
+        for (Button pointButton : pointButtons) pointButton.setEnabled(enabled);
+        btnUp.setEnabled(enabled && getPointById(activePointId) != null);
+        btnDown.setEnabled(enabled && getPointById(activePointId) != null);
+        btnLeft.setEnabled(enabled && getPointById(activePointId) != null);
+        btnRight.setEnabled(enabled && getPointById(activePointId) != null);
+        btnSave.setEnabled(enabled && isFullyValid());
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -684,14 +809,14 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
     private void showMoreMenu() {
         new AlertDialog.Builder(this).setTitle("Дополнительно")
                 .setItems(new String[]{
-                        "📤 Экспорт JSON",
-                        "📥 Импорт JSON",
-                        "🔄 Сброс зума",
-                        "ℹ️ Инфо"},
-                    (d, w) -> {
-                        if (w == 0) exportCalibration();
-                        else if (w == 1) importCalibration();
-                        else if (w == 2) { resetToFit(); toast("Зум сброшен"); }
+                        "Экспорт JSON и копирование",
+                        "Импорт JSON из буфера",
+                        "Сбросить масштаб",
+                        "Инструкция"},
+                    (dialog, which) -> {
+                        if (which == 0) exportCalibration();
+                        else if (which == 1) importCalibration();
+                        else if (which == 2) { resetToFit(); toast("Масштаб сброшен"); }
                         else showInfo();
                     }).show();
     }
@@ -701,16 +826,26 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
             JSONObject j = new JSONObject();
             j.put("gridX", cal.gridX); j.put("gridY", cal.gridY);
             j.put("cellSize", cal.cellSize); j.put("cellGap", cal.cellGap);
+            BoardGeometry geometry = cal.toBoardGeometry();
+            j.put("boardTopLeftX", geometry.topLeftX); j.put("boardTopLeftY", geometry.topLeftY);
+            j.put("boardTopRightX", geometry.topRightX); j.put("boardTopRightY", geometry.topRightY);
+            j.put("boardBottomLeftX", geometry.bottomLeftX); j.put("boardBottomLeftY", geometry.bottomLeftY);
+            j.put("boardBottomRightX", geometry.bottomRightX); j.put("boardBottomRightY", geometry.bottomRightY);
             j.put("piece1X", cal.piece1X); j.put("piece2X", cal.piece2X); j.put("piece3X", cal.piece3X);
             j.put("piecesY", cal.piecesY);
             j.put("screenW", cal.screenW); j.put("screenH", cal.screenH);
             j.put("pieceAreaW", cal.pieceAreaW); j.put("pieceAreaH", cal.pieceAreaH);
-            j.put("pieceCellSize", cal.pieceCellSize); j.put("dragOffsetY", cal.dragOffsetY);
+            j.put("pieceCellSize", cal.pieceCellSize);
+            j.put("dragOffsetX", cal.dragOffsetX); j.put("dragOffsetY", cal.dragOffsetY);
+            j.put("dragDurationMs", cal.dragDurationMs);
+            j.put("validationConfidence", cal.validationConfidence);
+            j.put("calibratedAt", cal.calibratedAt);
+            j.put("layoutProfile", cal.layoutProfile);
             String jsonStr = j.toString(2);
-            File dir = new File(Environment.getExternalStoragePublicDirectory(
-                    Environment.DIRECTORY_DOWNLOADS), "bbbot");
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+            if (dir == null) dir = getFilesDir();
             if (!dir.exists()) dir.mkdirs();
-            File out = new File(dir, "calib_" + System.currentTimeMillis() + ".json");
+            File out = new File(dir, "bbbot_calibration_" + System.currentTimeMillis() + ".json");
             FileOutputStream fos = new FileOutputStream(out);
             fos.write(jsonStr.getBytes());
             fos.close();
@@ -735,6 +870,19 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
             cal.gridY = j.optInt("gridY", cal.gridY);
             cal.cellSize = j.optInt("cellSize", cal.cellSize);
             cal.cellGap = j.optInt("cellGap", cal.cellGap);
+            if (j.has("boardTopLeftX") && j.has("boardBottomRightY")) {
+                cal.setBoardCorners(
+                        (float) j.optDouble("boardTopLeftX", cal.gridX),
+                        (float) j.optDouble("boardTopLeftY", cal.gridY),
+                        (float) j.optDouble("boardTopRightX", cal.gridX + 8f * cal.cellSize),
+                        (float) j.optDouble("boardTopRightY", cal.gridY),
+                        (float) j.optDouble("boardBottomLeftX", cal.gridX),
+                        (float) j.optDouble("boardBottomLeftY", cal.gridY + 8f * cal.cellSize),
+                        (float) j.optDouble("boardBottomRightX", cal.gridX + 8f * cal.cellSize),
+                        (float) j.optDouble("boardBottomRightY", cal.gridY + 8f * cal.cellSize));
+            } else {
+                cal.boardCornersCalibrated = false;
+            }
             cal.piece1X = j.optInt("piece1X", cal.piece1X);
             cal.piece2X = j.optInt("piece2X", cal.piece2X);
             cal.piece3X = j.optInt("piece3X", cal.piece3X);
@@ -744,37 +892,41 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
             cal.pieceAreaW = j.optInt("pieceAreaW", cal.pieceAreaW);
             cal.pieceAreaH = j.optInt("pieceAreaH", cal.pieceAreaH);
             cal.pieceCellSize = j.optInt("pieceCellSize", cal.pieceCellSize);
+            cal.dragOffsetX = j.optInt("dragOffsetX", cal.dragOffsetX);
             cal.dragOffsetY = j.optInt("dragOffsetY", cal.dragOffsetY);
-            seekPieceArea.setProgress(cal.pieceAreaW);
+            cal.dragDurationMs = j.optInt("dragDurationMs", cal.dragDurationMs);
+            cal.validationConfidence = (float) j.optDouble("validationConfidence", 0);
+            cal.calibratedAt = j.optLong("calibratedAt", 0L);
+            cal.layoutProfile = j.optString("layoutProfile", "classic-8x8");
+            syncPrecisionControlsFromCalibration();
             restoreDotsFromCal();
+            invalidateValidation();
             toast("✅ Импортировано");
             updateUI(); redraw();
         } catch (Exception e) { toast("Битый JSON: " + e.getMessage()); }
     }
 
     private void restoreDotsFromCal() {
-        int s = 8 * cal.cellSize;
-        ptTopLeft = new PointF(cal.gridX, cal.gridY);
-        ptTopRight = new PointF(cal.gridX + s, cal.gridY);
-        ptBottomLeft = new PointF(cal.gridX, cal.gridY + s);
-        ptBottomRight = new PointF(cal.gridX + s, cal.gridY + s);
+        BoardGeometry g = cal.toBoardGeometry();
+        ptTopLeft = new PointF(g.topLeftX, g.topLeftY);
+        ptTopRight = new PointF(g.topRightX, g.topRightY);
+        ptBottomLeft = new PointF(g.bottomLeftX, g.bottomLeftY);
+        ptBottomRight = new PointF(g.bottomRightX, g.bottomRightY);
         ptPiece1 = new PointF(cal.piece1X, cal.piecesY);
         ptPiece2 = new PointF(cal.piece2X, cal.piecesY);
         ptPiece3 = new PointF(cal.piece3X, cal.piecesY);
     }
 
     private void showInfo() {
-        new AlertDialog.Builder(this).setTitle("ℹ️ Как пользоваться")
-                .setMessage("1. Загрузите скриншот (📂) или захватите (📸)\n" +
-                        "2. Автодетект запустится сам — или нажмите ✨\n" +
-                        "3. Если точки стоят криво:\n" +
-                        "   • Тап по точке — активна\n" +
-                        "   • Тяни пальцем — двигай\n" +
-                        "   • Стрелки ⬅⬆⬇➡ — по 1 px\n" +
-                        "   • Long-press стрелок — по 10 px\n" +
-                        "4. 🤏 Зум двумя пальцами\n" +
-                        "5. Сохранить 💾\n\n" + cal.toString())
-                .setPositiveButton("OK", null).show();
+        new AlertDialog.Builder(this).setTitle("Точная калибровка")
+                .setMessage("1. Используйте неподвижный кадр Classic 8×8 с новой тройкой фигур.\n"
+                        + "2. «Найти 8×8» ставит все семь точек автоматически.\n"
+                        + "3. Выберите точку в горизонтальном списке и коснитесь точного места.\n"
+                        + "4. Перетаскивайте маркер либо используйте стрелки 1/5/10 px.\n"
+                        + "5. Двумя пальцами меняется масштаб; пустое место перемещает увеличенный кадр.\n"
+                        + "6. В разделе «Точность» настраиваются зона фигур, lift offset и длительность.\n"
+                        + "7. Перед сохранением нажмите «Проверить».\n\n" + cal)
+                .setPositiveButton("Понятно", null).show();
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -806,19 +958,67 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         return null;
     }
 
+    private void selectPoint(int pointId) {
+        activePointId = clamp(pointId, 1, 7);
+        updatePointButtons();
+        updateUI();
+        redraw();
+    }
+
+    private void selectNextMissingPoint() {
+        for (int offset = 1; offset <= 7; offset++) {
+            int candidate = ((activePointId - 1 + offset) % 7) + 1;
+            if (getPointById(candidate) == null) {
+                activePointId = candidate;
+                updatePointButtons();
+                return;
+            }
+        }
+    }
+
+    private void updatePointButtons() {
+        int activeColor = getResources().getColor(R.color.accent, getTheme());
+        int completeColor = getResources().getColor(R.color.accent_green_soft, getTheme());
+        int idleColor = getResources().getColor(R.color.bg_card_high, getTheme());
+        int activeText = getResources().getColor(R.color.text_on_accent, getTheme());
+        int normalText = getResources().getColor(R.color.text_primary, getTheme());
+        for (int index = 0; index < pointButtons.length; index++) {
+            boolean active = activePointId == index + 1;
+            boolean complete = getPointById(index + 1) != null;
+            pointButtons[index].setBackgroundTintList(ColorStateList.valueOf(
+                    active ? activeColor : (complete ? completeColor : idleColor)));
+            pointButtons[index].setTextColor(active ? activeText : normalText);
+            pointButtons[index].setAlpha(complete || active ? 1f : 0.72f);
+        }
+    }
+
     private void nudge(int dx, int dy) {
-        if (activePointId <= 0) { toast("Тап на точку для активации"); return; }
-        PointF pt = getPointById(activePointId);
-        if (pt == null) return;
+        if (activePointId <= 0) { toast("Выберите точку"); return; }
+        PointF point = getPointById(activePointId);
+        if (point == null) {
+            toast("Сначала коснитесь нужного места на снимке");
+            return;
+        }
         pushHistory();
-        pt.x += dx; pt.y += dy;
+        point.x += dx;
+        point.y += dy;
         recalcFromPoints();
-        redraw(); updateUI();
+        applyPrecisionControls();
+        invalidateValidation();
+        redraw();
+        updateUI();
     }
 
     private void confirmReset() {
-        new AlertDialog.Builder(this).setTitle("Сбросить все точки?")
-                .setPositiveButton("Да", (d, w) -> { pushHistory(); resetPointsOnly(); updateUI(); redraw(); })
+        new AlertDialog.Builder(this).setTitle("Сбросить все 7 точек?")
+                .setMessage("Настройки точности жеста останутся без изменений.")
+                .setPositiveButton("Сбросить", (d, w) -> {
+                    pushHistory();
+                    resetPointsOnly();
+                    invalidateValidation();
+                    updateUI();
+                    redraw();
+                })
                 .setNegativeButton("Отмена", null).show();
     }
 
@@ -832,39 +1032,63 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
     private void resetPointsOnly() {
         ptTopLeft = ptTopRight = ptBottomLeft = ptBottomRight = null;
         ptPiece1 = ptPiece2 = ptPiece3 = null;
-        activePointId = -1;
+        activePointId = 1;
     }
 
     private void recalcFromPoints() {
-        if (ptTopLeft == null || ptBottomRight == null) return;
-        float topX = ptTopLeft.x, topY = ptTopLeft.y;
-        float botX = ptBottomRight.x, botY = ptBottomRight.y;
-        if (ptTopRight != null && ptBottomLeft != null) {
-            topX = Math.min(ptTopLeft.x, ptBottomLeft.x);
-            topY = Math.min(ptTopLeft.y, ptTopRight.y);
-            botX = Math.max(ptTopRight.x, ptBottomRight.x);
-            botY = Math.max(ptBottomLeft.y, ptBottomRight.y);
-        }
-        int cellW = Math.round((botX - topX) / 8f);
-        int cellH = Math.round((botY - topY) / 8f);
-        int cs = (cellW + cellH) / 2;
-        cal.gridX = Math.round(topX);
-        cal.gridY = Math.round(topY);
-        cal.cellSize = cs;
-        cal.cellGap = 0;
+        if (ptTopLeft == null || ptTopRight == null
+                || ptBottomLeft == null || ptBottomRight == null) return;
+
+        // Не схлопываем четыре точки обратно в gridX/gridY/cellSize. Это теряло
+        // растяжение и перспективу, а анализатор и свайп получали разные центры.
+        cal.setBoardCorners(ptTopLeft.x, ptTopLeft.y,
+                ptTopRight.x, ptTopRight.y,
+                ptBottomLeft.x, ptBottomLeft.y,
+                ptBottomRight.x, ptBottomRight.y);
+        int cell = Math.round(cal.toBoardGeometry().averageCellSize());
+        cal.pieceCellSize = Math.max(8, Math.round(cell * 0.48f));
+
         if (ptPiece1 != null) cal.piece1X = Math.round(ptPiece1.x);
         if (ptPiece2 != null) cal.piece2X = Math.round(ptPiece2.x);
         if (ptPiece3 != null) cal.piece3X = Math.round(ptPiece3.x);
         if (ptPiece2 != null) cal.piecesY = Math.round(ptPiece2.y);
         else if (ptPiece1 != null) cal.piecesY = Math.round(ptPiece1.y);
-        cal.dragOffsetY = -cs * 3;
     }
 
     private void saveCalibration() {
-        if (!isValidEnough()) { toast("Нужны 4 угла поля!"); return; }
+        if (!isFullyValid()) {
+            toast("Нужны 4 угла поля и центры всех 3 фигур");
+            return;
+        }
         recalcFromPoints();
+        applyPrecisionControls();
+        if (screenshot == null || !cal.toBoardGeometry().isValid(
+                screenshot.getWidth(), screenshot.getHeight())) {
+            toast("Геометрия поля выходит за границы снимка");
+            return;
+        }
+        if (!lastValidationPassed) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Калибровка ещё не подтверждена")
+                    .setMessage("Рекомендуется распознать поле и все три фигуры до сохранения. "
+                            + "Ручное сохранение оставлено для редких тем, но требует теста диагностики.")
+                    .setPositiveButton("Проверить", (dialog, which) -> validateCalibration())
+                    .setNeutralButton("Сохранить вручную", (dialog, which) -> commitCalibration())
+                    .setNegativeButton("Отмена", null)
+                    .show();
+            return;
+        }
+        commitCalibration();
+    }
+
+    private void commitCalibration() {
+        recalcFromPoints();
+        applyPrecisionControls();
+        cal.markValidated(lastValidationConfidence);
         cal.save(this);
-        Toast.makeText(this, "✅ Сохранено!\n" + cal, Toast.LENGTH_LONG).show();
+        Toast.makeText(this, "Калибровка сохранена · confidence "
+                + Math.round(lastValidationConfidence * 100f) + "%", Toast.LENGTH_LONG).show();
+        setResult(Activity.RESULT_OK);
         finish();
     }
 
@@ -994,42 +1218,90 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
     //  UI STATE
     // ═══════════════════════════════════════════════════════════════
     private void updateUI() {
-        String instr;
-        if (screenshot == null) instr = "1. 📸 Захватите или 📂 загрузите скриншот";
-        else if (!isValidEnough()) instr = "2. Нажмите ✨ или расставьте 4 угла поля";
-        else if (activePointId > 0) instr = "🎯 Точка #" + activePointId + " активна — тяни или ⬅⬆⬇➡";
-        else instr = "✅ Готово. Тап по точке — правка. 💾 Сохранить.";
-        tvInstruction.setText(instr);
+        int completed = completedPointCount();
+        tvProgress.setText(completed + " из 7 точек · " + pointName(activePointId));
 
-        btnSave.setEnabled(isValidEnough());
+        String instruction;
+        if (screenshot == null) {
+            instruction = "Загрузите PNG либо сделайте захват из Classic с задержкой";
+        } else if (completed == 0) {
+            instruction = "Нажмите «Найти 8×8» или выберите точку и коснитесь снимка";
+        } else if (!isValidEnough()) {
+            instruction = "Выбрана " + pointName(activePointId) + " · коснитесь нужного угла поля";
+        } else if (!isFullyValid()) {
+            instruction = "Поле готово · укажите центры трёх доступных фигур";
+        } else if (lastValidationPassed) {
+            instruction = "Проверка пройдена · можно сохранять";
+        } else {
+            instruction = "Все точки готовы · нажмите «Проверить»";
+        }
+        tvInstruction.setText(instruction);
+
+        boolean selectedPointExists = activePointId > 0 && getPointById(activePointId) != null;
+        btnSave.setEnabled(isFullyValid());
+        btnValidate.setEnabled(isFullyValid() && screenshot != null);
         btnUndo.setEnabled(!undoStack.isEmpty());
         btnRedo.setEnabled(!redoStack.isEmpty());
         btnAutoDetect.setEnabled(screenshot != null);
-        btnUp.setEnabled(activePointId > 0);
-        btnDown.setEnabled(activePointId > 0);
-        btnLeft.setEnabled(activePointId > 0);
-        btnRight.setEnabled(activePointId > 0);
+        btnUp.setEnabled(selectedPointExists);
+        btnDown.setEnabled(selectedPointExists);
+        btnLeft.setEnabled(selectedPointExists);
+        btnRight.setEnabled(selectedPointExists);
 
-        if (screenshot == null) { tvStatus.setText("⚪ Нет скрина"); tvStatus.setTextColor(Color.GRAY); }
-        else if (!isValidEnough()) { tvStatus.setText("🟠 Жми ✨"); tvStatus.setTextColor(0xFFFF9800); }
-        else if (isFullyValid()) { tvStatus.setText("🟢 Готово"); tvStatus.setTextColor(0xFF4CAF50); }
-        else { tvStatus.setText("🟡 Норм"); tvStatus.setTextColor(Color.YELLOW); }
+        if (screenshot == null) {
+            tvStatus.setText("Нет снимка");
+            tvStatus.setTextColor(getResources().getColor(R.color.status_idle, getTheme()));
+        } else if (!isFullyValid()) {
+            tvStatus.setText(completed + " / 7");
+            tvStatus.setTextColor(getResources().getColor(R.color.status_warn, getTheme()));
+        } else if (lastValidationPassed) {
+            tvStatus.setText("Проверено " + Math.round(lastValidationConfidence * 100f) + "%");
+            tvStatus.setTextColor(getResources().getColor(R.color.status_ok, getTheme()));
+        } else {
+            tvStatus.setText("Нужна проверка");
+            tvStatus.setTextColor(getResources().getColor(R.color.status_warn, getTheme()));
+        }
 
         StringBuilder info = new StringBuilder();
-        if (screenshot != null) info.append("📐 ").append(screenshot.getWidth())
-                .append("×").append(screenshot.getHeight()).append("  ");
-        float zoom = getCurrentScale() / Math.max(0.001f, getFitScale());
-        if (zoom > 1.01f) info.append("🔍 ×").append(String.format("%.1f", zoom));
-        info.append("\n");
-        if (ptTopLeft != null && ptBottomRight != null) {
-            int cw = Math.round((ptBottomRight.x - ptTopLeft.x) / 8);
-            int ch = Math.round((ptBottomRight.y - ptTopLeft.y) / 8);
-            info.append("Клетка: ").append(cw).append("×").append(ch).append("px");
-            if (Math.abs(cw - ch) > cw * 0.15) info.append(" ⚠");
-            info.append("\n");
+        if (screenshot != null) {
+            info.append(screenshot.getWidth()).append('×').append(screenshot.getHeight());
         }
-        if (activePointId > 0) info.append("Активна: #").append(activePointId);
+        float zoom = getCurrentScale() / Math.max(0.001f, getFitScale());
+        if (zoom > 1.01f) info.append(" · zoom ×").append(String.format("%.1f", zoom));
+        if (isValidEnough()) {
+            BoardGeometry geometry = cal.toBoardGeometry();
+            info.append("\nклетка ≈").append(Math.round(geometry.averageCellWidth()))
+                    .append('×').append(Math.round(geometry.averageCellHeight())).append(" px");
+        }
+        PointF active = getPointById(activePointId);
+        if (active != null) {
+            info.append("\n#").append(activePointId).append("  ")
+                    .append(Math.round(active.x)).append(", ").append(Math.round(active.y));
+        }
         tvInfo.setText(info.toString());
+        btnSave.setText(lastValidationPassed
+                ? "Сохранить · " + Math.round(lastValidationConfidence * 100f) + "%"
+                : "Сохранить калибровку");
+        updatePointButtons();
+    }
+
+    private int completedPointCount() {
+        int count = 0;
+        for (int point = 1; point <= 7; point++) if (getPointById(point) != null) count++;
+        return count;
+    }
+
+    private String pointName(int point) {
+        switch (point) {
+            case 1: return "верхний левый угол";
+            case 2: return "верхний правый угол";
+            case 3: return "нижний левый угол";
+            case 4: return "нижний правый угол";
+            case 5: return "центр фигуры 1";
+            case 6: return "центр фигуры 2";
+            case 7: return "центр фигуры 3";
+            default: return "точка";
+        }
     }
 
     private boolean isValidEnough() {
@@ -1056,6 +1328,10 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
     }
     private void toast(String msg) { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); }
 
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
     // ═══════════════════════════════════════════════════════════════
     //  STATE PERSISTENCE
     // ═══════════════════════════════════════════════════════════════
@@ -1074,7 +1350,7 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         ptTopLeft = loadPt(in, "tl"); ptTopRight = loadPt(in, "tr");
         ptBottomLeft = loadPt(in, "bl"); ptBottomRight = loadPt(in, "br");
         ptPiece1 = loadPt(in, "p1"); ptPiece2 = loadPt(in, "p2"); ptPiece3 = loadPt(in, "p3");
-        activePointId = in.getInt("activePt", -1);
+        activePointId = clamp(in.getInt("activePt", 1), 1, 7);
         float[] mv = in.getFloatArray("mat");
         if (mv != null) imageMatrix.setValues(mv);
     }

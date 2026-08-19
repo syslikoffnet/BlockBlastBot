@@ -1,7 +1,15 @@
 package com.bbbot.autoplayer.util;
 
-import android.graphics.*;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.util.Log;
+
+import com.bbbot.autoplayer.core.BoardGeometry;
+
 import java.io.File;
 
 public class ScreenCapture {
@@ -10,143 +18,123 @@ public class ScreenCapture {
 
     public static Bitmap capture() {
         if (RootShell.screenshot(SCREENSHOT_PATH)) {
-            try {
-                // Даём время записаться
-                Thread.sleep(100);
-            } catch (Exception e) {}
-
-            File f = new File(SCREENSHOT_PATH);
-            if (f.exists() && f.length() > 1000) {
-                Bitmap bmp = BitmapFactory.decodeFile(SCREENSHOT_PATH);
-                if (bmp != null) {
-                    Log.i(TAG, "Captured: " + bmp.getWidth() + "x" + bmp.getHeight());
-                    return bmp;
+            File file = new File(SCREENSHOT_PATH);
+            if (file.exists() && file.length() > 1000) {
+                Bitmap bitmap = BitmapFactory.decodeFile(SCREENSHOT_PATH);
+                if (bitmap != null) {
+                    Log.i(TAG, "Captured: " + bitmap.getWidth() + "x" + bitmap.getHeight());
+                    return bitmap;
                 }
             }
         }
-        Log.e(TAG, "Capture failed!");
+        Log.e(TAG, "Capture failed");
         return null;
     }
 
-    /**
-     * Рисует оверлей калибровки на скриншоте
-     */
-    public static Bitmap drawCalibrationOverlay(Bitmap src, CalibrationData cal) {
-        Bitmap overlay = src.copy(Bitmap.Config.ARGB_8888, true);
+    public static Bitmap drawCalibrationOverlay(Bitmap source, CalibrationData cal) {
+        Bitmap overlay = source.copy(Bitmap.Config.ARGB_8888, true);
         Canvas canvas = new Canvas(overlay);
+        BoardGeometry geometry = cal.toBoardGeometry();
 
-        // Сетка 8x8
-        Paint gridPaint = new Paint();
-        gridPaint.setColor(Color.RED);
-        gridPaint.setStyle(Paint.Style.STROKE);
-        gridPaint.setStrokeWidth(2);
-
-        for (int r = 0; r < 8; r++) {
-            for (int c = 0; c < 8; c++) {
-                int x = cal.gridX + c * (cal.cellSize + cal.cellGap);
-                int y = cal.gridY + r * (cal.cellSize + cal.cellGap);
-                canvas.drawRect(x, y, x + cal.cellSize, y + cal.cellSize, gridPaint);
-            }
+        Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG);
+        grid.setColor(Color.RED);
+        grid.setStyle(Paint.Style.STROKE);
+        grid.setStrokeWidth(2f);
+        for (int row = 0; row < 8; row++) {
+            for (int col = 0; col < 8; col++) drawCell(canvas, geometry, row, col, 0f, grid);
         }
 
-        // Pieces area
-        Paint piecePaint = new Paint();
-        piecePaint.setColor(Color.GREEN);
-        piecePaint.setStyle(Paint.Style.STROKE);
-        piecePaint.setStrokeWidth(3);
-
-        int halfW = cal.pieceAreaW / 2;
-        int halfH = cal.pieceAreaH / 2;
-        for (int i = 0; i < 3; i++) {
-            int cx = cal.getPieceSlotX(i);
-            canvas.drawRect(cx - halfW, cal.piecesY - halfH,
-                           cx + halfW, cal.piecesY + halfH, piecePaint);
+        Paint piece = new Paint(Paint.ANTI_ALIAS_FLAG);
+        piece.setColor(Color.GREEN);
+        piece.setStyle(Paint.Style.STROKE);
+        piece.setStrokeWidth(3f);
+        int halfWidth = cal.pieceAreaW / 2;
+        int halfHeight = cal.pieceAreaH / 2;
+        for (int index = 0; index < 3; index++) {
+            int centerX = cal.getPieceSlotX(index);
+            canvas.drawRect(centerX - halfWidth, cal.piecesY - halfHeight,
+                    centerX + halfWidth, cal.piecesY + halfHeight, piece);
         }
 
-        // Labels
-        Paint textPaint = new Paint();
-        textPaint.setColor(Color.YELLOW);
-        textPaint.setTextSize(30);
-        canvas.drawText("Grid: (" + cal.gridX + "," + cal.gridY + ") Cell: " + cal.cellSize,
-                        20, 30, textPaint);
-
+        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        text.setColor(Color.YELLOW);
+        text.setTextSize(30f);
+        canvas.drawText("Grid confidence geometry: " + geometry,
+                20, Math.max(32, Math.round(geometry.minY()) - 12), text);
         return overlay;
     }
 
-    /**
-     * Рисует решение AI на скриншоте
-     */
-    public static Bitmap drawSolutionOverlay(Bitmap src, CalibrationData cal,
-                                              int[][] board, int pieceIdx,
+    public static Bitmap drawSolutionOverlay(Bitmap source, CalibrationData cal,
+                                              int[][] board, int pieceIndex,
                                               int targetRow, int targetCol,
                                               int[][] piece, int pieceRows, int pieceCols) {
-        Bitmap overlay = src.copy(Bitmap.Config.ARGB_8888, true);
+        Bitmap overlay = source.copy(Bitmap.Config.ARGB_8888, true);
         Canvas canvas = new Canvas(overlay);
+        BoardGeometry geometry = cal.toBoardGeometry();
 
-        // Рисуем текущее состояние
-        Paint filledPaint = new Paint();
-        filledPaint.setColor(Color.argb(100, 233, 69, 96));
-        filledPaint.setStyle(Paint.Style.FILL);
-
-        Paint emptyPaint = new Paint();
-        emptyPaint.setColor(Color.argb(60, 255, 255, 255));
-        emptyPaint.setStyle(Paint.Style.STROKE);
-        emptyPaint.setStrokeWidth(1);
-
-        for (int r = 0; r < 8; r++) {
-            for (int c = 0; c < 8; c++) {
-                int x = cal.gridX + c * (cal.cellSize + cal.cellGap);
-                int y = cal.gridY + r * (cal.cellSize + cal.cellGap);
-                if (board[r][c] == 1) {
-                    canvas.drawRect(x, y, x + cal.cellSize, y + cal.cellSize, filledPaint);
-                } else {
-                    canvas.drawRect(x, y, x + cal.cellSize, y + cal.cellSize, emptyPaint);
-                }
+        Paint filled = new Paint(Paint.ANTI_ALIAS_FLAG);
+        filled.setColor(Color.argb(100, 233, 69, 96));
+        filled.setStyle(Paint.Style.FILL);
+        Paint empty = new Paint(Paint.ANTI_ALIAS_FLAG);
+        empty.setColor(Color.argb(90, 255, 255, 255));
+        empty.setStyle(Paint.Style.STROKE);
+        empty.setStrokeWidth(1f);
+        for (int row = 0; row < 8; row++) {
+            for (int col = 0; col < 8; col++) {
+                drawCell(canvas, geometry, row, col, 0.06f,
+                        board[row][col] == 1 ? filled : empty);
             }
         }
 
-        // Рисуем куда ставить фигуру
-        Paint targetPaint = new Paint();
-        targetPaint.setColor(Color.argb(180, 0, 255, 135));
-        targetPaint.setStyle(Paint.Style.FILL);
-
+        Paint target = new Paint(Paint.ANTI_ALIAS_FLAG);
+        target.setColor(Color.argb(180, 0, 255, 135));
+        target.setStyle(Paint.Style.FILL);
         if (piece != null) {
-            for (int r = 0; r < pieceRows; r++) {
-                for (int c = 0; c < pieceCols; c++) {
-                    if (piece[r][c] == 1) {
-                        int br = targetRow + r;
-                        int bc = targetCol + c;
-                        if (br < 8 && bc < 8) {
-                            int x = cal.gridX + bc * (cal.cellSize + cal.cellGap);
-                            int y = cal.gridY + br * (cal.cellSize + cal.cellGap);
-                            canvas.drawRect(x + 4, y + 4,
-                                          x + cal.cellSize - 4, y + cal.cellSize - 4, targetPaint);
-                        }
+            for (int row = 0; row < pieceRows; row++) {
+                for (int col = 0; col < pieceCols; col++) {
+                    if (piece[row][col] != 1) continue;
+                    int boardRow = targetRow + row;
+                    int boardCol = targetCol + col;
+                    if (boardRow >= 0 && boardRow < 8 && boardCol >= 0 && boardCol < 8) {
+                        drawCell(canvas, geometry, boardRow, boardCol, 0.10f, target);
                     }
                 }
             }
         }
 
-        // Arrow from piece slot to target
-        Paint arrowPaint = new Paint();
-        arrowPaint.setColor(Color.CYAN);
-        arrowPaint.setStrokeWidth(4);
-        arrowPaint.setStyle(Paint.Style.STROKE);
-
-        int fromX = cal.getPieceSlotX(pieceIdx);
+        Paint arrow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        arrow.setColor(Color.CYAN);
+        arrow.setStrokeWidth(4f);
+        arrow.setStyle(Paint.Style.STROKE);
+        int fromX = cal.getPieceSlotX(pieceIndex);
         int fromY = cal.piecesY;
-        int toX = cal.getCellCenterX(targetCol + pieceCols / 2);
-        int toY = cal.getCellCenterY(targetRow + pieceRows / 2);
-        canvas.drawLine(fromX, fromY, toX, toY, arrowPaint);
+        float centreRow = targetRow + pieceRows * 0.5f;
+        float centreCol = targetCol + pieceCols * 0.5f;
+        int toX = Math.round(geometry.mapX(centreRow, centreCol));
+        int toY = Math.round(geometry.mapY(centreRow, centreCol));
+        canvas.drawLine(fromX, fromY, toX, toY, arrow);
 
-        // Label
-        Paint textPaint = new Paint();
-        textPaint.setColor(Color.WHITE);
-        textPaint.setTextSize(36);
-        textPaint.setShadowLayer(4, 2, 2, Color.BLACK);
-        canvas.drawText("Piece " + (pieceIdx + 1) + " → (" + targetRow + "," + targetCol + ")",
-                        20, cal.gridY - 20, textPaint);
-
+        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        text.setColor(Color.WHITE);
+        text.setTextSize(36f);
+        text.setShadowLayer(4f, 2f, 2f, Color.BLACK);
+        canvas.drawText("Piece " + (pieceIndex + 1) + " → (" + targetRow + ',' + targetCol + ')',
+                20, Math.max(40, Math.round(geometry.minY()) - 20), text);
         return overlay;
+    }
+
+    private static void drawCell(Canvas canvas, BoardGeometry geometry,
+                                 int row, int col, float inset, Paint paint) {
+        float top = row + inset;
+        float bottom = row + 1f - inset;
+        float left = col + inset;
+        float right = col + 1f - inset;
+        Path path = new Path();
+        path.moveTo(geometry.mapX(top, left), geometry.mapY(top, left));
+        path.lineTo(geometry.mapX(top, right), geometry.mapY(top, right));
+        path.lineTo(geometry.mapX(bottom, right), geometry.mapY(bottom, right));
+        path.lineTo(geometry.mapX(bottom, left), geometry.mapY(bottom, left));
+        path.close();
+        canvas.drawPath(path, paint);
     }
 }

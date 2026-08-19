@@ -108,6 +108,44 @@ public class BoardState {
         return cleared;
     }
 
+    public boolean sameAs(BoardState other) {
+        return other != null && hammingDistance(other) == 0;
+    }
+
+    public int hammingDistance(BoardState other) {
+        if (other == null) return SIZE * SIZE;
+        int distance = 0;
+        for (int r = 0; r < SIZE; r++) {
+            for (int c = 0; c < SIZE; c++) {
+                if (cells[r][c] != other.cells[r][c]) distance++;
+            }
+        }
+        return distance;
+    }
+
+    public String signature() {
+        StringBuilder sb = new StringBuilder(SIZE * SIZE);
+        for (int r = 0; r < SIZE; r++) {
+            for (int c = 0; c < SIZE; c++) sb.append(cells[r][c] == 1 ? '1' : '0');
+        }
+        return sb.toString();
+    }
+
+    /** A stable Block Blast frame cannot contain an uncleared full line. */
+    public boolean hasFullLine() {
+        for (int r = 0; r < SIZE; r++) {
+            boolean full = true;
+            for (int c = 0; c < SIZE; c++) full &= cells[r][c] == 1;
+            if (full) return true;
+        }
+        for (int c = 0; c < SIZE; c++) {
+            boolean full = true;
+            for (int r = 0; r < SIZE; r++) full &= cells[r][c] == 1;
+            if (full) return true;
+        }
+        return false;
+    }
+
     // ====================================================
     //  Отладка
     // ====================================================

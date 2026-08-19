@@ -7,7 +7,8 @@ public class GameSolver {
     private static final String TAG = "Solver";
 
     // ====== Константы ======
-    private static final int BOARD_SIZE = 8; // 8x8 доска
+    private static final int BOARD_SIZE = 8; // 8x8 board
+    private static final int BEAM_WIDTH = 1200;
 
     // Оценка
     private static final double SCORE_LINE_CLEAR     = 2000.0;
@@ -19,6 +20,19 @@ public class GameSolver {
     private static final double PENALTY_FRAGMENTATION = -15.0;
     private static final double SCORE_EMPTY_CELL     = 8.0;
     private static final double SCORE_COMBO_MULTI    = 500.0;
+    private static final double SCORE_OPEN_3X3       = 90.0;
+    private static final double PENALTY_NO_3X3       = -650.0;
+    private static final double SCORE_RISK_MOBILITY  = 18.0;
+    private static final double PENALTY_ROUGH_EDGE   = -7.0;
+
+    // Largest standard threats documented for Classic: 3x3 and 1x5 in both orientations.
+    private static final int[][][] RISK_SHAPES = {
+            {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+            {{1, 1, 1, 1, 1}},
+            {{1}, {1}, {1}, {1}, {1}},
+            {{1, 0, 0}, {1, 0, 0}, {1, 1, 1}},
+            {{1, 1, 1}, {0, 0, 1}, {0, 0, 1}}
+    };
 
     // ====== Data classes ======
 
@@ -51,8 +65,8 @@ public class GameSolver {
         @Override
         public String toString() {
             StringBuilder sb = new StringBuilder();
-            sb.append("Score: ").append(String.format("%.0f", totalScore));
-            sb.append(" Lines: ").append(totalLinesCleared).append("\n");
+            sb.append("Оценка: ").append(String.format("%.0f", totalScore));
+            sb.append(" · линий: ").append(totalLinesCleared).append("\n");
             for (int i = 0; i < moves.size(); i++) {
                 sb.append("  ").append(i + 1).append(". ")
                   .append(moves.get(i)).append("\n");
@@ -68,6 +82,7 @@ public class GameSolver {
         BoardState board;
         List<Move> moves;
         int linesCleared;
+        double ranking;
 
         SearchState(BoardState b, List<Move> m, int l) {
             board = b;
@@ -94,9 +109,12 @@ public class GameSolver {
         // Собираем доступные фигуры
         List<Integer> available = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
-            if (pieces[i] != null && pieces[i].exists) {
+            if (pieces[i] != null && pieces[i].exists && pieces[i].isValid()) {
                 available.add(i);
-                log("Piece " + (i + 1) + ": " + pieces[i].rows + "x" + pieces[i].cols);
+                log("Piece " + (i + 1) + ": " + pieces[i].signature()
+                        + " confidence=" + String.format("%.2f", pieces[i].confidence));
+            } else if (pieces[i] != null && pieces[i].exists) {
+                log("Piece " + (i + 1) + " rejected as structurally invalid");
             }
         }
 
@@ -125,7 +143,7 @@ public class GameSolver {
 
         // Fallback — хотя бы один ход
         if (best == null) {
-            log("Full search failed, trying single moves...");
+            log("Three-piece search failed, trying legal single moves...");
             best = findBestSingleMove(board, pieces, available);
         }
 
@@ -139,68 +157,74 @@ public class GameSolver {
     }
 
     // ====================================================
-    //  ПОЛНЫЙ ПЕРЕБОР (итеративный DFS)
+    //  ВСЕ ПОРЯДКИ + ШИРОКИЙ BEAM ПО ЛУЧШИМ СОСТОЯНИЯМ
     // ====================================================
 
     private Solution searchAllCombinations(BoardState board,
                                             Piece[] pieces,
                                             List<Integer> order) {
-        Solution best = null;
-        Deque<SearchState> stack = new ArrayDeque<>();
-        stack.push(new SearchState(board.copy(), new ArrayList<>(), 0));
+        List<SearchState> frontier = new ArrayList<>();
+        frontier.add(new SearchState(board.copy(), new ArrayList<>(), 0));
 
-        while (!stack.isEmpty()) {
-            SearchState state = stack.pop();
-            int depth = state.moves.size();
+        for (int depth = 0; depth < order.size(); depth++) {
+            int pieceIndex = order.get(depth);
+            Piece piece = pieces[pieceIndex];
+            PriorityQueue<SearchState> bestLayer = new PriorityQueue<>(
+                    Comparator.comparingDouble(state -> state.ranking));
 
-            // Все фигуры размещены — финальная оценка
-            if (depth == order.size()) {
-                double score = evaluateFinal(state.board, state.linesCleared);
-                if (best == null || score > best.totalScore) {
-                    best = new Solution();
-                    best.moves = new ArrayList<>(state.moves);
-                    best.totalScore = score;
-                    best.totalLinesCleared = state.linesCleared;
-                }
-                continue;
-            }
+            for (SearchState state : frontier) {
+                for (int row = 0; row <= BOARD_SIZE - piece.rows; row++) {
+                    for (int col = 0; col <= BOARD_SIZE - piece.cols; col++) {
+                        if (!state.board.canPlace(piece, row, col)) continue;
+                        BoardState nextBoard = state.board.copy();
+                        nextBoard.place(piece, row, col);
+                        int lines = nextBoard.clearLines();
+                        int totalLines = state.linesCleared + lines;
 
-            int pieceIdx = order.get(depth);
-            Piece piece = pieces[pieceIdx];
+                        double quickScore = evaluateQuick(nextBoard, totalLines);
+                        Move move = new Move(pieceIndex, row, col);
+                        move.score = quickScore;
+                        move.reason = lines > 0 ? "очищает " + lines : "сохраняет пространство";
+                        List<Move> moves = new ArrayList<>(state.moves);
+                        moves.add(move);
 
-            // Перебираем все позиции для текущей фигуры
-            for (int r = 0; r <= BOARD_SIZE - piece.rows; r++) {
-                for (int c = 0; c <= BOARD_SIZE - piece.cols; c++) {
-                    if (!state.board.canPlace(piece, r, c)) continue;
-
-                    BoardState next = state.board.copy();
-                    next.place(piece, r, c);
-                    int lines = next.clearLines();
-                    int newLines = state.linesCleared + lines;
-
-                    // Прунинг: отсекаем заведомо плохие ветки
-                    double quickScore = evaluateQuick(next, newLines);
-                    if (best != null) {
-                        int remaining = order.size() - depth - 1;
-                        double optimisticBonus = remaining * 2 * SCORE_LINE_CLEAR
-                                + remaining * 4 * SCORE_COMBO_MULTI;
-                        if (quickScore + optimisticBonus < best.totalScore - 3000) {
-                            continue;
+                        SearchState next = new SearchState(nextBoard, moves, totalLines);
+                        // Cheap but geometry-aware ordering; expensive future-piece
+                        // mobility is calculated only for the surviving final layer.
+                        next.ranking = quickScore + penaltyHoles(nextBoard)
+                                + connectivityBonus(nextBoard)
+                                + boardRoughnessPenalty(nextBoard);
+                        if (bestLayer.size() < BEAM_WIDTH) {
+                            bestLayer.add(next);
+                        } else if (next.ranking > bestLayer.peek().ranking) {
+                            bestLayer.poll();
+                            bestLayer.add(next);
                         }
                     }
-
-                    Move move = new Move(pieceIdx, r, c);
-                    move.score = quickScore;
-                    move.reason = lines > 0 ? "clears " + lines : "positional";
-
-                    List<Move> newMoves = new ArrayList<>(state.moves);
-                    newMoves.add(move);
-
-                    stack.push(new SearchState(next, newMoves, newLines));
                 }
             }
+
+            if (bestLayer.isEmpty()) return null;
+            frontier = new ArrayList<>(bestLayer);
         }
 
+        Solution best = null;
+        BoardState bestBoard = null;
+        for (SearchState state : frontier) {
+            double score = evaluateFinal(state.board, state.linesCleared);
+            if (best == null || score > best.totalScore) {
+                best = new Solution();
+                best.moves = new ArrayList<>(state.moves);
+                best.totalScore = score;
+                best.totalLinesCleared = state.linesCleared;
+                bestBoard = state.board;
+            }
+        }
+        if (best != null && bestBoard != null) {
+            best.details = "  резерв: 3x3=" + countPlacements(bestBoard, RISK_SHAPES[0])
+                    + " h5=" + countPlacements(bestBoard, RISK_SHAPES[1])
+                    + " v5=" + countPlacements(bestBoard, RISK_SHAPES[2]) + "\n";
+        }
         return best;
     }
 
@@ -230,7 +254,7 @@ public class GameSolver {
                         bestMove = new Move(pi, r, c);
                         bestMove.score = score;
                         bestMove.reason = lines > 0
-                                ? "clears " + lines : "best pos";
+                                ? "очищает " + lines : "лучшее доступное место";
                     }
                 }
             }
@@ -241,6 +265,12 @@ public class GameSolver {
         Solution sol = new Solution();
         sol.moves.add(bestMove);
         sol.totalScore = bestScore;
+        BoardState result = board.copy();
+        result.place(pieces[bestMove.pieceIndex], bestMove.row, bestMove.col);
+        sol.totalLinesCleared = result.clearLines();
+        sol.details = "  резерв: 3x3=" + countPlacements(result, RISK_SHAPES[0])
+                + " h5=" + countPlacements(result, RISK_SHAPES[1])
+                + " v5=" + countPlacements(result, RISK_SHAPES[2]) + "\n";
         return sol;
     }
 
@@ -274,13 +304,12 @@ public class GameSolver {
         double score = evaluateQuick(board, totalLines);
         score += penaltyHoles(board);
         score += connectivityBonus(board);
+        score += futurePieceMobility(board);
+        score += boardRoughnessPenalty(board);
         return score;
     }
 
-    /**
-     * Бонусы за почти заполненные строки, столбцы и блоки 2x2
-     * (для 8x8 блоки 3x3 не делятся ровно, используем 4x4 или 2x2)
-     */
+    /** Only rows and columns clear in Classic; filled 4x4 areas are not lines. */
     private double countNearFullLines(BoardState board) {
         double score = 0;
 
@@ -302,9 +331,6 @@ public class GameSolver {
             score += lineBonus(filled);
         }
 
-        // Блоки 4x4 (8x8 делится на 4 блока 4x4)
-        score += nearFullBlockBonus(board, 4);
-
         return score;
     }
 
@@ -314,33 +340,6 @@ public class GameSolver {
         if (filled == BOARD_SIZE - 2) return SCORE_NEAR_FULL_2; // 6/8
         if (filled == BOARD_SIZE - 3) return SCORE_NEAR_FULL_3; // 5/8
         return 0;
-    }
-
-    /**
-     * Бонус за почти заполненные блоки размером blockSize x blockSize
-     * Для 8x8: blockSize=4 даёт 4 блока (2x2 блока)
-     */
-    private double nearFullBlockBonus(BoardState board, int blockSize) {
-        double score = 0;
-        int blocksPerSide = BOARD_SIZE / blockSize; // 8/4 = 2
-
-        for (int br = 0; br < blocksPerSide; br++) {
-            for (int bc = 0; bc < blocksPerSide; bc++) {
-                int filled = 0;
-                int total = blockSize * blockSize;
-
-                for (int r = br * blockSize; r < (br + 1) * blockSize; r++) {
-                    for (int c = bc * blockSize; c < (bc + 1) * blockSize; c++) {
-                        if (board.cells[r][c] == 1) filled++;
-                    }
-                }
-
-                if (filled == total)         score += SCORE_LINE_CLEAR;
-                else if (filled == total - 1) score += SCORE_NEAR_FULL_1 * 0.5;
-                else if (filled == total - 2) score += SCORE_NEAR_FULL_2 * 0.5;
-            }
-        }
-        return score;
     }
 
     /**
@@ -392,6 +391,56 @@ public class GameSolver {
         int numRegions = regionSizes.size();
 
         return maxRegion * 4.0 + (numRegions - 1) * PENALTY_FRAGMENTATION;
+    }
+
+    /**
+     * Keep legal homes for the largest/common dangerous future pieces. This is
+     * a direct mobility measure, not a folklore preference for a fixed corner.
+     */
+    private double futurePieceMobility(BoardState board) {
+        int openThreeByThree = countPlacements(board, RISK_SHAPES[0]);
+        double score = openThreeByThree > 0
+                ? openThreeByThree * SCORE_OPEN_3X3 : PENALTY_NO_3X3;
+        for (int index = 1; index < RISK_SHAPES.length; index++) {
+            score += countPlacements(board, RISK_SHAPES[index]) * SCORE_RISK_MOBILITY;
+        }
+        return score;
+    }
+
+    private int countPlacements(BoardState board, int[][] shape) {
+        int rows = shape.length;
+        int cols = shape[0].length;
+        int placements = 0;
+        for (int startRow = 0; startRow <= BOARD_SIZE - rows; startRow++) {
+            for (int startCol = 0; startCol <= BOARD_SIZE - cols; startCol++) {
+                boolean fits = true;
+                for (int row = 0; row < rows && fits; row++) {
+                    for (int col = 0; col < cols; col++) {
+                        if (shape[row][col] == 1
+                                && board.cells[startRow + row][startCol + col] == 1) {
+                            fits = false;
+                            break;
+                        }
+                    }
+                }
+                if (fits) placements++;
+            }
+        }
+        return placements;
+    }
+
+    /** Penalises scattered checkerboard edges that create awkward one-cell gaps. */
+    private double boardRoughnessPenalty(BoardState board) {
+        int transitions = 0;
+        for (int row = 0; row < BOARD_SIZE; row++) {
+            for (int col = 0; col < BOARD_SIZE; col++) {
+                if (row + 1 < BOARD_SIZE
+                        && board.cells[row][col] != board.cells[row + 1][col]) transitions++;
+                if (col + 1 < BOARD_SIZE
+                        && board.cells[row][col] != board.cells[row][col + 1]) transitions++;
+            }
+        }
+        return transitions * PENALTY_ROUGH_EDGE;
     }
 
     // BFS на массивах (быстрее LinkedList)
