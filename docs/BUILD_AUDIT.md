@@ -28,6 +28,10 @@ The service inflates Material controls through an explicit `ContextThemeWrapper`
 
 One-dimensional candidates must now be fully contiguous, so a weakly lit cell cannot convert a real 5-cell line into a shape such as `1101`. Unknown disconnected candidates are confidence-capped, and every preview piece is independently scaled to fit its slot. The screenshot preview uses a calibrated board/tray crop while retaining the full frame on tap.
 
+### Overlay obstructing the game
+
+Starting or resuming automation now forces the 286 dp menu into a fixed 62 dp bubble. A geometry-based planner evaluates the calibrated board and complete piece-tray rectangles at the current display scale, then chooses a visible edge position with minimum overlap and persists it. Opening the bubble during an active run pauses the worker before expanding. For every capture and drag, the remaining bubble is independently hidden by view visibility, view/window alpha and `FLAG_NOT_TOUCHABLE`; the worker proceeds only if the `WindowManager` update reports success.
+
 ## Verification layers
 
 - exact Gradle 9.0.0 URL and official checksums;
@@ -37,7 +41,7 @@ One-dimensional candidates must now be fully contiguous, so a weakly lit cell ca
 - Java syntax parsing;
 - AAPT2 resource compilation;
 - XML and resource-ID consistency;
-- JVM unit tests for vision, geometry, solver and move verification;
+- JVM unit tests for vision, geometry, solver, move verification and safe overlay placement;
 - repository-wide `SHA256SUMS`;
 - reproducible full-build command in `scripts/verify-project.sh --full`.
 

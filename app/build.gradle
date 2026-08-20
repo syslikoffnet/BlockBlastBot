@@ -22,8 +22,8 @@ android {
         applicationId = 'com.bbbot.autoplayer'
         minSdk = 26
         targetSdk = 33
-        versionCode = 5
-        versionName = '3.3'
+        versionCode = 6
+        versionName = '3.4'
     }
 
     buildTypes {
@@ -76,6 +76,12 @@ def verifyAndroidApiUsage = tasks.register('verifyAndroidApiUsage') {
                 || !floatingText.contains('isOverlayAttached()')
                 || !floatingText.contains('ContextThemeWrapper')) {
             violations << "${floatingSource}: themed and verified application overlay handshake is missing"
+        }
+        if (!floatingText.contains('collapseToSafeBubble(true)')
+                || !floatingText.contains('OverlayPlacementPlanner.choose(')
+                || !floatingText.contains('View.INVISIBLE')
+                || !floatingText.contains('WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE')) {
+            violations << "${floatingSource}: fail-safe non-obstructing automation overlay mode is missing"
         }
         if (!violations.isEmpty()) {
             throw new GradleException(violations.join(System.lineSeparator()))

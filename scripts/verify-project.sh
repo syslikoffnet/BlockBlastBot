@@ -26,6 +26,18 @@ grep -Fq 'ContextThemeWrapper' \
     echo 'Floating Material layout is not inflated with an explicit theme' >&2
     exit 1
 }
+for required_overlay_guard in \
+    'collapseToSafeBubble(true)' \
+    'OverlayPlacementPlanner.choose(' \
+    'View.INVISIBLE' \
+    'WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE'
+do
+    grep -Fq "$required_overlay_guard" \
+        app/src/main/java/com/bbbot/autoplayer/service/FloatingService.java || {
+        echo "Non-obstructing overlay guard is missing: $required_overlay_guard" >&2
+        exit 1
+    }
+done
 
 if find app/src/main/java -type f -name '*.bak' | grep -q .; then
     echo 'Obsolete Java backup files found' >&2

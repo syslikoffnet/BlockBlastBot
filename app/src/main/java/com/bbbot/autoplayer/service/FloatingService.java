@@ -37,6 +37,7 @@ import com.bbbot.autoplayer.core.BotEngine;
 import com.bbbot.autoplayer.core.ScreenAnalyzer;
 import com.bbbot.autoplayer.util.CalibrationData;
 import com.bbbot.autoplayer.util.GameIntegration;
+import com.bbbot.autoplayer.util.OverlayPlacementPlanner;
 import com.bbbot.autoplayer.util.RootShell;
 import com.bbbot.autoplayer.util.ScreenCapture;
 
@@ -50,6 +51,9 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private static final int NOTIFICATION_ID = 1001;
     private static final String OVERLAY_PREFS = "bbbot_overlay";
     private static final String KEY_LAST_OVERLAY_ERROR = "last_overlay_error";
+    private static final int COLLAPSED_SIZE_DP = 62;
+    private static final int OVERLAY_MARGIN_DP = 8;
+    private static final int GAME_REGION_CLEARANCE_DP = 12;
 
     private WindowManager windowManager;
     private WindowManager.LayoutParams overlayParams;
@@ -71,6 +75,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
 
     private BotEngine engine;
     private CalibrationData calibration;
+    private boolean calibrationLoaded;
     private final StringBuilder miniLog = new StringBuilder();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean overlayAttached;
@@ -95,11 +100,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     public void toggleAutomationFromShortcut() {
-        main.post(() -> {
-            if (engine == null) return;
-            if (!engine.isRunning()) startAutomation();
-            else engine.togglePause();
-        });
+        main.post(this::toggleAutomation);
     }
 
     public void emergencyPause() {
@@ -113,9 +114,11 @@ public class FloatingService extends Service implements BotEngine.Listener {
             if (engine == null) return;
             if (engine.isRunning() && !engine.isPaused()) engine.togglePause();
             CalibrationData updated = new CalibrationData();
-            if (updated.load(this)) {
+            calibrationLoaded = updated.load(this);
+            if (calibrationLoaded) {
                 calibration = updated;
                 engine.updateCalibration(calibration);
+                dockCompactAwayFromGame(false);
                 addMiniLog("Калибровка обновлена · автоигра на паузе");
             }
         });
@@ -139,7 +142,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
         }
 
         calibration = new CalibrationData();
-        calibration.load(this);
+        calibrationLoaded = calibration.load(this);
         engine = new BotEngine(calibration, this);
         try {
             setupFloatingWindow();
@@ -184,8 +187,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
             return START_NOT_STICKY;
         }
         if (intent != null && ACTION_TOGGLE.equals(intent.getAction()) && engine != null) {
-            if (!engine.isRunning()) startAutomation();
-            else engine.togglePause();
+            toggleAutomation();
         }
         return START_STICKY;
     }
@@ -211,11 +213,12 @@ public class FloatingService extends Service implements BotEngine.Listener {
         overlayParams.y = prefs.getInt("y", dp(240));
         overlayParams.alpha = 1f;
         DisplayMetrics metrics = getResources().getDisplayMetrics();
-        int margin = dp(8);
+        int margin = dp(OVERLAY_MARGIN_DP);
+        int collapsedSize = dp(COLLAPSED_SIZE_DP);
         overlayParams.x = Math.max(margin, Math.min(
-                Math.max(margin, metrics.widthPixels - dp(70)), overlayParams.x));
+                Math.max(margin, metrics.widthPixels - collapsedSize - margin), overlayParams.x));
         overlayParams.y = Math.max(margin, Math.min(
-                Math.max(margin, metrics.heightPixels - dp(70)), overlayParams.y));
+                Math.max(margin, metrics.heightPixels - collapsedSize - margin), overlayParams.y));
         windowManager.addView(rootView, overlayParams);
         overlayAttached = true;
 
@@ -248,8 +251,17 @@ public class FloatingService extends Service implements BotEngine.Listener {
             if (engine.isRunning()) engine.stop();
             stopSelf();
         });
-        rootView.post(this::clampAndSnap);
+        rootView.post(() -> collapseToSafeBubble(false));
         updateControls();
+    }
+
+    private void toggleAutomation() {
+        if (engine == null) return;
+        if (!engine.isRunning() || engine.isPaused()) {
+            startAutomation();
+        } else {
+            engine.togglePause();
+        }
     }
 
     private void startAutomation() {
@@ -258,11 +270,17 @@ public class FloatingService extends Service implements BotEngine.Listener {
             addMiniLog("Старт заблокирован: игра не на переднем плане");
             return;
         }
-        if (!calibration.load(this) || !"classic-8x8".equals(calibration.layoutProfile)) {
+        calibrationLoaded = calibration.load(this);
+        if (!calibrationLoaded || !"classic-8x8".equals(calibration.layoutProfile)) {
             setPanelStatus("Нужна калибровка", R.color.status_error);
             addMiniLog("Сначала выполните калибровку");
             return;
         }
+
+        // An expanded 286 dp menu can cover both the board and piece tray. Enter
+        // compact mode before the worker starts and place the bubble outside the
+        // calibrated game regions. Critical captures/drags hide even that bubble.
+        collapseToSafeBubble(true);
         engine.updateCalibration(calibration);
         if (!engine.isRunning()) engine.start();
         else if (engine.isPaused()) engine.togglePause();
@@ -280,7 +298,12 @@ public class FloatingService extends Service implements BotEngine.Listener {
         }
         setActionsEnabled(false);
         setPanelStatus("Сканируем 3 кадра…", R.color.accent);
-        onAutomationVisibilityChanged(true);
+        if (!onAutomationVisibilityChanged(true)) {
+            setActionsEnabled(true);
+            setPanelStatus("Не удалось скрыть панель", R.color.status_error);
+            addMiniLog("Сканирование отменено: overlay остался на экране");
+            return;
+        }
         new Thread(() -> {
             boolean captured = false;
             try {
@@ -321,7 +344,12 @@ public class FloatingService extends Service implements BotEngine.Listener {
         }
         setActionsEnabled(false);
         setPanelStatus("Ищем поле 8×8…", R.color.accent);
-        onAutomationVisibilityChanged(true);
+        if (!onAutomationVisibilityChanged(true)) {
+            setActionsEnabled(true);
+            setPanelStatus("Не удалось скрыть панель", R.color.status_error);
+            addMiniLog("Калибровка отменена: overlay остался на экране");
+            return;
+        }
         new Thread(() -> {
             Bitmap bitmap = null;
             ScreenAnalyzer validator = null;
@@ -351,6 +379,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
                 candidate.markValidated(validator.getAnalysisConfidence());
                 candidate.save(this);
                 calibration = candidate;
+                calibrationLoaded = true;
                 engine.updateCalibration(calibration);
                 float confidence = validator.getAnalysisConfidence();
                 main.post(() -> {
@@ -431,14 +460,14 @@ public class FloatingService extends Service implements BotEngine.Listener {
                         return true;
                     case MotionEvent.ACTION_UP:
                         if (moved) {
-                            clampAndSnap();
+                            finishOverlayDrag();
                         } else if (clickAction != null) {
                             touched.performClick();
                             clickAction.run();
                         }
                         return true;
                     case MotionEvent.ACTION_CANCEL:
-                        clampAndSnap();
+                        finishOverlayDrag();
                         return true;
                     default:
                         return false;
@@ -448,8 +477,18 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void expand() {
+        // Expanding controls while a move loop is active can hide the board. A
+        // tap on the compact bubble therefore acts as an atomic pause-and-open.
+        if (engine != null && engine.isRunning() && !engine.isPaused()) {
+            engine.togglePause();
+            addMiniLog("Автоигра поставлена на паузу перед открытием меню");
+        }
+        overlayParams.width = WindowManager.LayoutParams.WRAP_CONTENT;
+        overlayParams.height = WindowManager.LayoutParams.WRAP_CONTENT;
         collapsed.setVisibility(View.GONE);
         expanded.setVisibility(View.VISIBLE);
+        rootView.requestLayout();
+        safeUpdateLayout();
         expanded.post(() -> {
             clampPosition(false);
             safeUpdateLayout();
@@ -457,14 +496,88 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void collapse() {
+        collapseToSafeBubble(false);
+    }
+
+    /** Switches to a fixed-size bubble and relocates it away from board/tray. */
+    private void collapseToSafeBubble(boolean announce) {
+        if (rootView == null || collapsed == null || expanded == null || overlayParams == null) return;
         expanded.setVisibility(View.GONE);
         collapsed.setVisibility(View.VISIBLE);
-        collapsed.post(this::clampAndSnap);
+        int size = dp(COLLAPSED_SIZE_DP);
+        overlayParams.width = size;
+        overlayParams.height = size;
+        rootView.requestLayout();
+        dockCompactAwayFromGame(announce);
+    }
+
+    private void finishOverlayDrag() {
+        if (collapsed != null && collapsed.getVisibility() == View.VISIBLE
+                && engine != null && engine.isRunning() && !engine.isPaused()) {
+            dockCompactAwayFromGame(false);
+        } else {
+            clampAndSnap();
+        }
+    }
+
+    /**
+     * Finds an edge position with minimum intersection against calibrated board
+     * and tray rectangles. It works for different resolutions and themes because
+     * only saved geometry is used, never hard-coded game coordinates.
+     */
+    private void dockCompactAwayFromGame(boolean announce) {
+        if (rootView == null || overlayParams == null || collapsed == null
+                || collapsed.getVisibility() != View.VISIBLE) return;
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int size = dp(COLLAPSED_SIZE_DP);
+        OverlayPlacementPlanner.Position position = OverlayPlacementPlanner.choose(
+                metrics.widthPixels, metrics.heightPixels,
+                size, size, dp(OVERLAY_MARGIN_DP), dp(GAME_REGION_CLEARANCE_DP),
+                overlayParams.x, overlayParams.y,
+                protectedGameRegions(metrics.widthPixels, metrics.heightPixels));
+        overlayParams.x = position.x;
+        overlayParams.y = position.y;
+        safeUpdateLayout();
+        persistOverlayPosition();
+        if (announce) {
+            addMiniLog(position.overlapArea == 0L
+                    ? "Панель свёрнута и автоматически убрана с поля"
+                    : "Панель свёрнута в наименее мешающую позицию");
+        }
+    }
+
+    private OverlayPlacementPlanner.Box[] protectedGameRegions(int screenWidth, int screenHeight) {
+        if (!calibrationLoaded || calibration == null) return new OverlayPlacementPlanner.Box[0];
+        float scaleX = (float) screenWidth / Math.max(1, calibration.screenW);
+        float scaleY = (float) screenHeight / Math.max(1, calibration.screenH);
+        BoardGeometry board = calibration.toBoardGeometry();
+        OverlayPlacementPlanner.Box boardBox = new OverlayPlacementPlanner.Box(
+                Math.round(board.minX() * scaleX),
+                Math.round(board.minY() * scaleY),
+                Math.round(board.maxX() * scaleX),
+                Math.round(board.maxY() * scaleY));
+
+        int minimumPieceX = Math.min(calibration.piece1X,
+                Math.min(calibration.piece2X, calibration.piece3X));
+        int maximumPieceX = Math.max(calibration.piece1X,
+                Math.max(calibration.piece2X, calibration.piece3X));
+        float halfAreaWidth = Math.max(1, calibration.pieceAreaW) * 0.5f;
+        float halfAreaHeight = Math.max(1, calibration.pieceAreaH) * 0.5f;
+        OverlayPlacementPlanner.Box trayBox = new OverlayPlacementPlanner.Box(
+                Math.round((minimumPieceX - halfAreaWidth) * scaleX),
+                Math.round((calibration.piecesY - halfAreaHeight) * scaleY),
+                Math.round((maximumPieceX + halfAreaWidth) * scaleX),
+                Math.round((calibration.piecesY + halfAreaHeight) * scaleY));
+        return new OverlayPlacementPlanner.Box[]{boardBox, trayBox};
     }
 
     private void clampAndSnap() {
         clampPosition(true);
         safeUpdateLayout();
+        persistOverlayPosition();
+    }
+
+    private void persistOverlayPosition() {
         getSharedPreferences(OVERLAY_PREFS, MODE_PRIVATE).edit()
                 .putInt("x", overlayParams.x)
                 .putInt("y", overlayParams.y)
@@ -473,9 +586,9 @@ public class FloatingService extends Service implements BotEngine.Listener {
 
     private void clampPosition(boolean snapToEdge) {
         DisplayMetrics metrics = getResources().getDisplayMetrics();
-        int width = rootView.getWidth() > 0 ? rootView.getWidth() : dp(62);
-        int height = rootView.getHeight() > 0 ? rootView.getHeight() : dp(62);
-        int margin = dp(8);
+        int width = rootView.getWidth() > 0 ? rootView.getWidth() : dp(COLLAPSED_SIZE_DP);
+        int height = rootView.getHeight() > 0 ? rootView.getHeight() : dp(COLLAPSED_SIZE_DP);
+        int margin = dp(OVERLAY_MARGIN_DP);
         int maxX = Math.max(margin, metrics.widthPixels - width - margin);
         int maxY = Math.max(margin, metrics.heightPixels - height - margin);
         overlayParams.x = Math.max(margin, Math.min(maxX, overlayParams.x));
@@ -485,12 +598,14 @@ public class FloatingService extends Service implements BotEngine.Listener {
         }
     }
 
-    private void safeUpdateLayout() {
-        if (rootView == null || windowManager == null) return;
+    private boolean safeUpdateLayout() {
+        if (rootView == null || windowManager == null || overlayParams == null) return false;
         try {
             windowManager.updateViewLayout(rootView, overlayParams);
+            return rootView.isAttachedToWindow();
         } catch (Exception error) {
             Log.w(TAG, "Overlay update failed", error);
+            return false;
         }
     }
 
@@ -549,6 +664,11 @@ public class FloatingService extends Service implements BotEngine.Listener {
             btnPlay.setEnabled(false);
             btnPause.setEnabled(true);
         }
+        if (collapsed != null) {
+            collapsed.setContentDescription(engine.isRunning() && !engine.isPaused()
+                    ? "Поставить BB Bot на паузу и открыть меню"
+                    : "Открыть меню BB Bot");
+        }
     }
 
     @Override
@@ -591,16 +711,24 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     @Override
-    public void onAutomationVisibilityChanged(boolean hidden) {
-        if (rootView == null || overlayParams == null || windowManager == null) return;
+    public boolean onAutomationVisibilityChanged(boolean hidden) {
+        if (rootView == null || overlayParams == null || windowManager == null
+                || !rootView.isAttachedToWindow()) return false;
         if (hidden) {
-            overlayParams.alpha = 0f;
+            // Use three independent mechanisms. Some vendor compositors apply a
+            // window alpha one frame late; INVISIBLE prevents the view tree from
+            // drawing, while NOT_TOUCHABLE guarantees the drag reaches the game.
             overlayParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            overlayParams.alpha = 0f;
+            rootView.setAlpha(0f);
+            rootView.setVisibility(View.INVISIBLE);
         } else {
-            overlayParams.alpha = 1f;
             overlayParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            overlayParams.alpha = 1f;
+            rootView.setVisibility(View.VISIBLE);
+            rootView.setAlpha(1f);
         }
-        safeUpdateLayout();
+        return safeUpdateLayout();
     }
 
     private void createChannel() {

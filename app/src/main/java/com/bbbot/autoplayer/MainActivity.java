@@ -80,7 +80,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
         bindViews();
         bindActions();
-        appendLog("[APP] BB Bot 3.3 · безопасный режим");
+        appendLog("[APP] BB Bot 3.4 · безопасный режим");
         appendLog("[INFO] Поддерживаемый профиль: Block Blast Classic 8×8");
         checkRootAsync();
     }
@@ -527,7 +527,9 @@ public class MainActivity extends AppCompatActivity {
                         + "2. Сделайте точную калибровку на новой тройке фигур.\n"
                         + "3. Запустите панель и откройте Classic.\n"
                         + "4. Сначала нажмите «Сканировать». Если confidence высокий — «Старт».\n"
-                        + "5. Не переключайте приложение во время жеста.\n\n"
+                        + "5. После старта большое меню само свернётся и уйдёт с поля.\n"
+                        + "6. Нажатие на маленький bubble сначала ставит автоигру на паузу.\n"
+                        + "7. Не переключайте приложение во время жеста.\n\n"
                         + "Помощник никогда не вращает фигуры и не продолжает после недоказанного результата. "
                         + "Adventure, Bonus Game и рекламные мини-игры не поддерживаются.")
                 .setPositiveButton("Готово", null)

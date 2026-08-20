@@ -10,6 +10,7 @@ import com.bbbot.autoplayer.util.GameIntegration;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Fail-safe automation loop: detect -> solve -> drag -> visually verify. */
 public class BotEngine {
@@ -21,8 +22,11 @@ public class BotEngine {
         void onMoveCount(int moves, int lines);
         void onError(String error);
 
-        /** The overlay must be transparent and non-touchable while capturing/dragging. */
-        default void onAutomationVisibilityChanged(boolean hidden) {}
+        /**
+         * The overlay must be non-rendering and non-touchable while capturing or
+         * dragging. Returns true only after the WindowManager update succeeded.
+         */
+        default boolean onAutomationVisibilityChanged(boolean hidden) { return false; }
 
         /** Called after visual feedback learned a better drag offset. */
         default void onCalibrationAdjusted(CalibrationData calibration) {}
@@ -286,23 +290,23 @@ public class BotEngine {
         return copy;
     }
 
-    /** Returns true when a listener exists and acknowledged the state change. */
+    /** Returns true only when WindowManager acknowledged the listener update. */
     private boolean setAutomationHidden(boolean hidden) {
         if (listener == null) return false;
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            listener.onAutomationVisibilityChanged(hidden);
-            return true;
+            return listener.onAutomationVisibilityChanged(hidden);
         }
         CountDownLatch applied = new CountDownLatch(1);
+        AtomicBoolean succeeded = new AtomicBoolean(false);
         main.post(() -> {
             try {
-                listener.onAutomationVisibilityChanged(hidden);
+                succeeded.set(listener.onAutomationVisibilityChanged(hidden));
             } finally {
                 applied.countDown();
             }
         });
         try {
-            return applied.await(1500, TimeUnit.MILLISECONDS);
+            return applied.await(1500, TimeUnit.MILLISECONDS) && succeeded.get();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;
