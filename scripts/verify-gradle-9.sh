@@ -6,6 +6,7 @@ EXPECTED_DISTRIBUTION_SHA='8fad3d78296ca518113f3d29016617c7f9367dc005f932bd9d93b
 EXPECTED_WRAPPER_SHA='76805e32c009c0cf0dd5d206bddc9fb22ea42e84db904b764f3047de095493f3'
 PROPERTIES='gradle/wrapper/gradle-wrapper.properties'
 SETTINGS='settings.gradle'
+APP_BUILD='app/build.gradle'
 JAR='gradle/wrapper/gradle-wrapper.jar'
 
 require_line() {
@@ -30,6 +31,15 @@ if grep -Eq '^[[:space:]]*gradlePluginPortal\(\)' "$SETTINGS"; then
 fi
 if ! grep -Fq "useModule('com.android.tools.build:gradle:8.13.2')" "$SETTINGS"; then
     echo "Exact AGP module routing is missing from settings.gradle" >&2
+    exit 1
+fi
+if ! grep -Fq 'org.jetbrains.kotlin:kotlin-bom:' "$APP_BUILD"; then
+    echo "Kotlin BOM alignment is missing from app/build.gradle" >&2
+    exit 1
+fi
+if ! grep -Fq "substitute module('org.jetbrains.kotlin:kotlin-stdlib-jdk7')" "$APP_BUILD" \
+        || ! grep -Fq "substitute module('org.jetbrains.kotlin:kotlin-stdlib-jdk8')" "$APP_BUILD"; then
+    echo "Legacy Kotlin stdlib substitution is missing from app/build.gradle" >&2
     exit 1
 fi
 

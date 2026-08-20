@@ -42,4 +42,8 @@ The project does not contact `plugins.gradle.org`. `settings.gradle` maps the `c
 
 Gradle HTTP connection and socket timeouts are set to 120 seconds for slower networks.
 
+## Kotlin runtime alignment
+
+Although the application source is Java-only, AndroidX and Material components bring Kotlin runtime artifacts transitively. `app/build.gradle` imports the Kotlin `1.8.10` BOM and substitutes legacy `kotlin-stdlib-jdk7` / `kotlin-stdlib-jdk8` requests with the merged `kotlin-stdlib:1.8.10` module. This prevents old 1.6.x JARs and the merged 1.8.x JAR from contributing the same classes to DEX.
+
 The Groovy Android DSL uses assignment syntax (`property = value`) to avoid the space-assignment deprecations reported by Gradle 9.
