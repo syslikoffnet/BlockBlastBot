@@ -27,8 +27,11 @@ grep -Fq 'ContextThemeWrapper' \
     exit 1
 }
 for required_overlay_guard in \
-    'collapseToSafeBubble(true)' \
+    'collapseToSafeController(true)' \
     'OverlayPlacementPlanner.choose(' \
+    'changePanelSize(int delta)' \
+    'KEY_QUICK_DOCK_ENABLED' \
+    'stopAutomationOnly()' \
     'View.INVISIBLE' \
     'WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE'
 do

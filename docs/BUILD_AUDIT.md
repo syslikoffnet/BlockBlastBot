@@ -30,7 +30,9 @@ One-dimensional candidates must now be fully contiguous, so a weakly lit cell ca
 
 ### Overlay obstructing the game
 
-Starting or resuming automation now forces the 286 dp menu into a fixed 62 dp bubble. A geometry-based planner evaluates the calibrated board and complete piece-tray rectangles at the current display scale, then chooses a visible edge position with minimum overlap and persists it. Opening the bubble during an active run pauses the worker before expanding. For every capture and drag, the remaining bubble is independently hidden by view visibility, view/window alpha and `FLAG_NOT_TOUCHABLE`; the worker proceeds only if the `WindowManager` update reports success.
+The full controller now has four persisted sizes from 210 dp to 326 dp. The minimum preset removes log/progress details while keeping start, pause, scan, calibration and close controls reachable; top-mounted minus/plus controls resize it immediately. An optional detached quick dock exposes start/pause, stop-automation, scan, calibration and menu actions without opening the full panel, and scales with the same preset.
+
+Starting or resuming automation replaces the full menu with that quick dock or a tiny fallback bubble. A geometry-based planner evaluates the calibrated board and complete piece-tray rectangles at the current display scale, then chooses a visible edge position with minimum overlap and persists it. Opening the menu during an active run pauses the worker before expanding. For every capture and drag, the complete compact controller is independently hidden by view visibility, view/window alpha and `FLAG_NOT_TOUCHABLE`; the worker proceeds only if the `WindowManager` update reports success.
 
 ## Verification layers
 

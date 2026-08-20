@@ -24,6 +24,22 @@ public class OverlayPlacementPlannerTest {
     }
 
     @Test
+    public void movesWideQuickDockOutsideGameRegions() {
+        OverlayPlacementPlanner.Box board =
+                new OverlayPlacementPlanner.Box(55, 640, 1165, 1760);
+        OverlayPlacementPlanner.Box tray =
+                new OverlayPlacementPlanner.Box(40, 1950, 1180, 2350);
+
+        OverlayPlacementPlanner.Position result = OverlayPlacementPlanner.choose(
+                1220, 2712, 640, 126,
+                24, 28, 24, 900, board, tray);
+
+        assertEquals(0L, result.overlapArea);
+        assertTrue(result.x == 24 || result.x == 1220 - 24 - 640);
+        assertTrue(result.y + 126 <= board.top - 28 || result.y >= tray.bottom + 28);
+    }
+
+    @Test
     public void keepsAlreadySafeEdgePositionStable() {
         OverlayPlacementPlanner.Box board =
                 new OverlayPlacementPlanner.Box(40, 600, 1040, 1600);

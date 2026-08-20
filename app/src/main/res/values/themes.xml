@@ -64,6 +64,25 @@
         <item name="android:paddingHorizontal">10dp</item>
     </style>
 
+    <style name="Widget.BBBot.Button.Quick" parent="Widget.BBBot.Button.Secondary">
+        <item name="android:minHeight">0dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:insetLeft">0dp</item>
+        <item name="android:insetRight">0dp</item>
+        <item name="android:paddingLeft">0dp</item>
+        <item name="android:paddingRight">0dp</item>
+        <item name="iconPadding">0dp</item>
+        <item name="cornerRadius">10dp</item>
+    </style>
+
+    <style name="Widget.BBBot.Button.Quick.Danger" parent="Widget.BBBot.Button.Quick">
+        <item name="backgroundTint">@color/accent_red_soft</item>
+        <item name="strokeColor">@color/accent_red</item>
+        <item name="iconTint">@color/accent_red</item>
+    </style>
+
     <style name="Widget.BBBot.Card" parent="Widget.MaterialComponents.CardView">
         <item name="cardBackgroundColor">@color/bg_card</item>
         <item name="cardCornerRadius">18dp</item>

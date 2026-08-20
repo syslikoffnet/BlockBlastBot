@@ -21,6 +21,7 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.ProgressBar;
@@ -28,6 +29,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.app.NotificationCompat;
+
+import com.google.android.material.button.MaterialButton;
 
 import com.bbbot.autoplayer.MainActivity;
 import com.bbbot.autoplayer.R;
@@ -51,31 +54,54 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private static final int NOTIFICATION_ID = 1001;
     private static final String OVERLAY_PREFS = "bbbot_overlay";
     private static final String KEY_LAST_OVERLAY_ERROR = "last_overlay_error";
-    private static final int COLLAPSED_SIZE_DP = 62;
+    private static final String KEY_PANEL_SIZE_LEVEL = "panel_size_level";
+    private static final String KEY_QUICK_DOCK_ENABLED = "quick_dock_enabled";
     private static final int OVERLAY_MARGIN_DP = 8;
     private static final int GAME_REGION_CLEARANCE_DP = 12;
+    private static final int[] PANEL_WIDTH_DP = {210, 240, 286, 326};
+    private static final int[] BUBBLE_SIZE_DP = {48, 54, 62, 70};
+    private static final int[] QUICK_BUTTON_SIZE_DP = {34, 38, 42, 46};
+    private static final int[] QUICK_HANDLE_WIDTH_DP = {24, 26, 28, 30};
+    private static final String[] PANEL_SIZE_LABELS = {
+            "Мини · 70%", "Компакт · 85%", "Обычный · 100%", "Крупный · 115%"
+    };
 
     private WindowManager windowManager;
     private WindowManager.LayoutParams overlayParams;
     private View rootView;
     private View collapsed;
+    private View quickDock;
+    private View quickDragHandle;
     private View expanded;
     private View dragHandle;
+    private View statusCard;
+    private View subtitle;
     private TextView tvStatus;
     private TextView tvMoves;
     private TextView tvLog;
     private TextView tvConfidence;
     private TextView tvCollapsedStatus;
     private TextView tvCollapsedMoves;
+    private TextView tvPanelSize;
     private ProgressBar confidenceProgress;
     private Button btnPlay;
     private Button btnPause;
     private Button btnScan;
     private Button btnCalibrate;
+    private Button btnPanelSmaller;
+    private Button btnPanelLarger;
+    private Button btnQuickDockToggle;
+    private MaterialButton btnQuickPlay;
+    private MaterialButton btnQuickStop;
+    private MaterialButton btnQuickScan;
+    private MaterialButton btnQuickCalibrate;
+    private MaterialButton btnQuickMenu;
 
     private BotEngine engine;
     private CalibrationData calibration;
     private boolean calibrationLoaded;
+    private int panelSizeLevel;
+    private boolean quickDockEnabled;
     private final StringBuilder miniLog = new StringBuilder();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean overlayAttached;
@@ -209,35 +235,52 @@ public class FloatingService extends Service implements BotEngine.Listener {
         overlayParams.gravity = Gravity.TOP | Gravity.START;
         overlayParams.setTitle("BB Bot controls");
         SharedPreferences prefs = getSharedPreferences(OVERLAY_PREFS, MODE_PRIVATE);
+        panelSizeLevel = Math.max(0, Math.min(PANEL_WIDTH_DP.length - 1,
+                prefs.getInt(KEY_PANEL_SIZE_LEVEL, 0)));
+        quickDockEnabled = prefs.getBoolean(KEY_QUICK_DOCK_ENABLED, true);
         overlayParams.x = prefs.getInt("x", dp(10));
         overlayParams.y = prefs.getInt("y", dp(240));
         overlayParams.alpha = 1f;
         DisplayMetrics metrics = getResources().getDisplayMetrics();
         int margin = dp(OVERLAY_MARGIN_DP);
-        int collapsedSize = dp(COLLAPSED_SIZE_DP);
+        int initialSize = dp(BUBBLE_SIZE_DP[panelSizeLevel]);
         overlayParams.x = Math.max(margin, Math.min(
-                Math.max(margin, metrics.widthPixels - collapsedSize - margin), overlayParams.x));
+                Math.max(margin, metrics.widthPixels - initialSize - margin), overlayParams.x));
         overlayParams.y = Math.max(margin, Math.min(
-                Math.max(margin, metrics.heightPixels - collapsedSize - margin), overlayParams.y));
+                Math.max(margin, metrics.heightPixels - initialSize - margin), overlayParams.y));
         windowManager.addView(rootView, overlayParams);
         overlayAttached = true;
 
         collapsed = rootView.findViewById(R.id.viewCollapsed);
+        quickDock = rootView.findViewById(R.id.viewQuickDock);
+        quickDragHandle = rootView.findViewById(R.id.quickDragHandle);
         expanded = rootView.findViewById(R.id.viewExpanded);
         dragHandle = rootView.findViewById(R.id.dragHandle);
+        statusCard = rootView.findViewById(R.id.viewFloatStatusCard);
+        subtitle = rootView.findViewById(R.id.tvFloatSubtitle);
         tvStatus = rootView.findViewById(R.id.tvFloatStatus);
         tvMoves = rootView.findViewById(R.id.tvFloatMoves);
         tvLog = rootView.findViewById(R.id.tvFloatLog);
         tvConfidence = rootView.findViewById(R.id.tvFloatConfidence);
         tvCollapsedStatus = rootView.findViewById(R.id.tvCollapsedStatus);
         tvCollapsedMoves = rootView.findViewById(R.id.tvCollapsedMoves);
+        tvPanelSize = rootView.findViewById(R.id.tvFloatSize);
         confidenceProgress = rootView.findViewById(R.id.progressFloatConfidence);
         btnPlay = rootView.findViewById(R.id.btnFloatPlay);
         btnPause = rootView.findViewById(R.id.btnFloatPause);
         btnScan = rootView.findViewById(R.id.btnFloatScan);
         btnCalibrate = rootView.findViewById(R.id.btnFloatCalib);
+        btnPanelSmaller = rootView.findViewById(R.id.btnFloatSmaller);
+        btnPanelLarger = rootView.findViewById(R.id.btnFloatLarger);
+        btnQuickDockToggle = rootView.findViewById(R.id.btnQuickDockToggle);
+        btnQuickPlay = rootView.findViewById(R.id.btnQuickPlay);
+        btnQuickStop = rootView.findViewById(R.id.btnQuickStop);
+        btnQuickScan = rootView.findViewById(R.id.btnQuickScan);
+        btnQuickCalibrate = rootView.findViewById(R.id.btnQuickCalib);
+        btnQuickMenu = rootView.findViewById(R.id.btnQuickMenu);
 
         setupDrag(collapsed, this::expand);
+        setupDrag(quickDragHandle, null);
         setupDrag(dragHandle, null);
         btnPlay.setOnClickListener(view -> startAutomation());
         btnPause.setOnClickListener(view -> {
@@ -246,12 +289,21 @@ public class FloatingService extends Service implements BotEngine.Listener {
         });
         btnScan.setOnClickListener(view -> runSingleScan());
         btnCalibrate.setOnClickListener(view -> doQuickCalibration());
+        btnPanelSmaller.setOnClickListener(view -> changePanelSize(-1));
+        btnPanelLarger.setOnClickListener(view -> changePanelSize(1));
+        btnQuickDockToggle.setOnClickListener(view -> toggleQuickDock());
+        btnQuickPlay.setOnClickListener(view -> toggleAutomation());
+        btnQuickStop.setOnClickListener(view -> stopAutomationOnly());
+        btnQuickScan.setOnClickListener(view -> runSingleScan());
+        btnQuickCalibrate.setOnClickListener(view -> doQuickCalibration());
+        btnQuickMenu.setOnClickListener(view -> expand());
         rootView.findViewById(R.id.btnFloatClose).setOnClickListener(view -> collapse());
         rootView.findViewById(R.id.btnFloatStop).setOnClickListener(view -> {
             if (engine.isRunning()) engine.stop();
             stopSelf();
         });
-        rootView.post(() -> collapseToSafeBubble(false));
+        applyPanelSize();
+        rootView.post(() -> collapseToSafeController(false));
         updateControls();
     }
 
@@ -268,19 +320,21 @@ public class FloatingService extends Service implements BotEngine.Listener {
         if (!GameIntegration.isGameForeground()) {
             setPanelStatus("Откройте Block Blast · Classic", R.color.status_warn);
             addMiniLog("Старт заблокирован: игра не на переднем плане");
+            showCompactToast("Откройте Block Blast Classic");
             return;
         }
         calibrationLoaded = calibration.load(this);
         if (!calibrationLoaded || !"classic-8x8".equals(calibration.layoutProfile)) {
             setPanelStatus("Нужна калибровка", R.color.status_error);
             addMiniLog("Сначала выполните калибровку");
+            showCompactToast("Сначала выполните калибровку");
             return;
         }
 
-        // An expanded 286 dp menu can cover both the board and piece tray. Enter
-        // compact mode before the worker starts and place the bubble outside the
-        // calibrated game regions. Critical captures/drags hide even that bubble.
-        collapseToSafeBubble(true);
+        // The adjustable menu must never remain over the board while playing.
+        // Collapse to either the quick-action dock or the tiny fallback bubble;
+        // critical captures/drags hide the selected controller completely.
+        collapseToSafeController(true);
         engine.updateCalibration(calibration);
         if (!engine.isRunning()) engine.start();
         else if (engine.isPaused()) engine.togglePause();
@@ -290,10 +344,12 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private void runSingleScan() {
         if (engine.isRunning() && !engine.isPaused()) {
             addMiniLog("Сканирование уже выполняется автоматически");
+            showCompactToast("Автосканирование уже работает");
             return;
         }
         if (!GameIntegration.isGameForeground()) {
             setPanelStatus("Игра не на переднем плане", R.color.status_warn);
+            showCompactToast("Откройте Block Blast Classic");
             return;
         }
         setActionsEnabled(false);
@@ -336,10 +392,12 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private void doQuickCalibration() {
         if (engine.isRunning() && !engine.isPaused()) {
             addMiniLog("Поставьте автоигру на паузу перед калибровкой");
+            showCompactToast("Сначала поставьте автоигру на паузу");
             return;
         }
         if (!GameIntegration.isGameForeground()) {
             setPanelStatus("Откройте Classic 8×8", R.color.status_warn);
+            showCompactToast("Откройте Block Blast Classic");
             return;
         }
         setActionsEnabled(false);
@@ -477,15 +535,17 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void expand() {
-        // Expanding controls while a move loop is active can hide the board. A
-        // tap on the compact bubble therefore acts as an atomic pause-and-open.
+        // Opening any full menu while a move loop is active is an atomic
+        // pause-and-open operation, including the detached quick-menu button.
         if (engine != null && engine.isRunning() && !engine.isPaused()) {
             engine.togglePause();
             addMiniLog("Автоигра поставлена на паузу перед открытием меню");
         }
+        applyPanelSize();
         overlayParams.width = WindowManager.LayoutParams.WRAP_CONTENT;
         overlayParams.height = WindowManager.LayoutParams.WRAP_CONTENT;
         collapsed.setVisibility(View.GONE);
+        quickDock.setVisibility(View.GONE);
         expanded.setVisibility(View.VISIBLE);
         rootView.requestLayout();
         safeUpdateLayout();
@@ -496,23 +556,136 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void collapse() {
-        collapseToSafeBubble(false);
+        collapseToSafeController(false);
     }
 
-    /** Switches to a fixed-size bubble and relocates it away from board/tray. */
-    private void collapseToSafeBubble(boolean announce) {
-        if (rootView == null || collapsed == null || expanded == null || overlayParams == null) return;
+    private void changePanelSize(int delta) {
+        int next = Math.max(0, Math.min(PANEL_WIDTH_DP.length - 1, panelSizeLevel + delta));
+        if (next == panelSizeLevel) return;
+        panelSizeLevel = next;
+        getSharedPreferences(OVERLAY_PREFS, MODE_PRIVATE).edit()
+                .putInt(KEY_PANEL_SIZE_LEVEL, panelSizeLevel)
+                .apply();
+        applyPanelSize();
+        updateControls();
+        addMiniLog("Размер панели: " + PANEL_SIZE_LABELS[panelSizeLevel]);
+        if (expanded != null && expanded.getVisibility() == View.VISIBLE) {
+            overlayParams.width = WindowManager.LayoutParams.WRAP_CONTENT;
+            overlayParams.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            rootView.requestLayout();
+            safeUpdateLayout();
+            expanded.post(() -> {
+                clampPosition(false);
+                safeUpdateLayout();
+            });
+        } else {
+            collapseToSafeController(false);
+        }
+    }
+
+    private void toggleQuickDock() {
+        quickDockEnabled = !quickDockEnabled;
+        getSharedPreferences(OVERLAY_PREFS, MODE_PRIVATE).edit()
+                .putBoolean(KEY_QUICK_DOCK_ENABLED, quickDockEnabled)
+                .apply();
+        updateControls();
+        addMiniLog(quickDockEnabled
+                ? "Старт, стоп, скан и калибровка вынесены в быстрый dock"
+                : "Быстрый dock отключён · используется маленький bubble");
+    }
+
+    private void stopAutomationOnly() {
+        if (engine == null || !engine.isRunning()) {
+            addMiniLog("Автоигра уже остановлена");
+            showCompactToast("Автоигра уже остановлена");
+            return;
+        }
+        engine.stop();
+        setPanelStatus("⏹ Остановлен", R.color.status_warn);
+        addMiniLog("Автоигра остановлена · панель остаётся доступной");
+        showCompactToast("Автоигра остановлена");
+        updateControls();
+    }
+
+    /** Applies one of four persisted sizes without scaling screen coordinates. */
+    private void applyPanelSize() {
+        if (expanded == null) return;
+        ViewGroup.LayoutParams panelParams = expanded.getLayoutParams();
+        panelParams.width = dp(PANEL_WIDTH_DP[panelSizeLevel]);
+        panelParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        expanded.setLayoutParams(panelParams);
+
+        ViewGroup.LayoutParams bubbleParams = collapsed.getLayoutParams();
+        int bubbleSize = dp(BUBBLE_SIZE_DP[panelSizeLevel]);
+        bubbleParams.width = bubbleSize;
+        bubbleParams.height = bubbleSize;
+        collapsed.setLayoutParams(bubbleParams);
+
+        int quickButtonSize = dp(QUICK_BUTTON_SIZE_DP[panelSizeLevel]);
+        resizeQuickButton(btnQuickPlay, quickButtonSize);
+        resizeQuickButton(btnQuickStop, quickButtonSize);
+        resizeQuickButton(btnQuickScan, quickButtonSize);
+        resizeQuickButton(btnQuickCalibrate, quickButtonSize);
+        resizeQuickButton(btnQuickMenu, quickButtonSize);
+        ViewGroup.LayoutParams handleParams = quickDragHandle.getLayoutParams();
+        handleParams.width = dp(QUICK_HANDLE_WIDTH_DP[panelSizeLevel]);
+        handleParams.height = quickButtonSize;
+        quickDragHandle.setLayoutParams(handleParams);
+
+        boolean minimum = panelSizeLevel == 0;
+        boolean showLog = panelSizeLevel >= 2;
+        subtitle.setVisibility(minimum ? View.GONE : View.VISIBLE);
+        confidenceProgress.setVisibility(minimum ? View.GONE : View.VISIBLE);
+        tvMoves.setVisibility(minimum ? View.GONE : View.VISIBLE);
+        tvLog.setVisibility(showLog ? View.VISIBLE : View.GONE);
+        statusCard.setVisibility(View.VISIBLE);
+        tvPanelSize.setText(PANEL_SIZE_LABELS[panelSizeLevel]);
+        btnPanelSmaller.setEnabled(panelSizeLevel > 0);
+        btnPanelLarger.setEnabled(panelSizeLevel < PANEL_WIDTH_DP.length - 1);
+        rootView.requestLayout();
+    }
+
+    private void resizeQuickButton(MaterialButton button, int size) {
+        ViewGroup.LayoutParams params = button.getLayoutParams();
+        params.width = size;
+        params.height = size;
+        button.setLayoutParams(params);
+    }
+
+    private int compactControllerWidth() {
+        if (!quickDockEnabled) return dp(BUBBLE_SIZE_DP[panelSizeLevel]);
+        int widthDp = 8 + QUICK_HANDLE_WIDTH_DP[panelSizeLevel]
+                + 5 * (QUICK_BUTTON_SIZE_DP[panelSizeLevel] + 2);
+        return dp(widthDp);
+    }
+
+    private int compactControllerHeight() {
+        return quickDockEnabled
+                ? dp(QUICK_BUTTON_SIZE_DP[panelSizeLevel] + 8)
+                : dp(BUBBLE_SIZE_DP[panelSizeLevel]);
+    }
+
+    private boolean isCompactControllerVisible() {
+        return (collapsed != null && collapsed.getVisibility() == View.VISIBLE)
+                || (quickDock != null && quickDock.getVisibility() == View.VISIBLE);
+    }
+
+    /** Shows either detached quick actions or the tiny fallback bubble. */
+    private void collapseToSafeController(boolean announce) {
+        if (rootView == null || collapsed == null || quickDock == null
+                || expanded == null || overlayParams == null) return;
+        applyPanelSize();
         expanded.setVisibility(View.GONE);
-        collapsed.setVisibility(View.VISIBLE);
-        int size = dp(COLLAPSED_SIZE_DP);
-        overlayParams.width = size;
-        overlayParams.height = size;
+        collapsed.setVisibility(quickDockEnabled ? View.GONE : View.VISIBLE);
+        quickDock.setVisibility(quickDockEnabled ? View.VISIBLE : View.GONE);
+        overlayParams.width = compactControllerWidth();
+        overlayParams.height = compactControllerHeight();
         rootView.requestLayout();
         dockCompactAwayFromGame(announce);
     }
 
     private void finishOverlayDrag() {
-        if (collapsed != null && collapsed.getVisibility() == View.VISIBLE
+        if (isCompactControllerVisible()
                 && engine != null && engine.isRunning() && !engine.isPaused()) {
             dockCompactAwayFromGame(false);
         } else {
@@ -526,13 +699,16 @@ public class FloatingService extends Service implements BotEngine.Listener {
      * only saved geometry is used, never hard-coded game coordinates.
      */
     private void dockCompactAwayFromGame(boolean announce) {
-        if (rootView == null || overlayParams == null || collapsed == null
-                || collapsed.getVisibility() != View.VISIBLE) return;
+        if (rootView == null || overlayParams == null || !isCompactControllerVisible()) return;
         DisplayMetrics metrics = getResources().getDisplayMetrics();
-        int size = dp(COLLAPSED_SIZE_DP);
+        int controllerWidth = compactControllerWidth();
+        int controllerHeight = compactControllerHeight();
+        overlayParams.width = controllerWidth;
+        overlayParams.height = controllerHeight;
         OverlayPlacementPlanner.Position position = OverlayPlacementPlanner.choose(
                 metrics.widthPixels, metrics.heightPixels,
-                size, size, dp(OVERLAY_MARGIN_DP), dp(GAME_REGION_CLEARANCE_DP),
+                controllerWidth, controllerHeight,
+                dp(OVERLAY_MARGIN_DP), dp(GAME_REGION_CLEARANCE_DP),
                 overlayParams.x, overlayParams.y,
                 protectedGameRegions(metrics.widthPixels, metrics.heightPixels));
         overlayParams.x = position.x;
@@ -541,8 +717,10 @@ public class FloatingService extends Service implements BotEngine.Listener {
         persistOverlayPosition();
         if (announce) {
             addMiniLog(position.overlapArea == 0L
-                    ? "Панель свёрнута и автоматически убрана с поля"
-                    : "Панель свёрнута в наименее мешающую позицию");
+                    ? (quickDockEnabled
+                    ? "Быстрые кнопки вынесены за пределы игрового поля"
+                    : "Bubble автоматически убран с игрового поля")
+                    : "Контроллер свёрнут в наименее мешающую позицию");
         }
     }
 
@@ -586,8 +764,12 @@ public class FloatingService extends Service implements BotEngine.Listener {
 
     private void clampPosition(boolean snapToEdge) {
         DisplayMetrics metrics = getResources().getDisplayMetrics();
-        int width = rootView.getWidth() > 0 ? rootView.getWidth() : dp(COLLAPSED_SIZE_DP);
-        int height = rootView.getHeight() > 0 ? rootView.getHeight() : dp(COLLAPSED_SIZE_DP);
+        int fallbackWidth = isCompactControllerVisible()
+                ? compactControllerWidth() : dp(PANEL_WIDTH_DP[panelSizeLevel]);
+        int fallbackHeight = isCompactControllerVisible()
+                ? compactControllerHeight() : dp(BUBBLE_SIZE_DP[panelSizeLevel]);
+        int width = rootView.getWidth() > 0 ? rootView.getWidth() : fallbackWidth;
+        int height = rootView.getHeight() > 0 ? rootView.getHeight() : fallbackHeight;
         int margin = dp(OVERLAY_MARGIN_DP);
         int maxX = Math.max(margin, metrics.widthPixels - width - margin);
         int maxY = Math.max(margin, metrics.heightPixels - height - margin);
@@ -611,9 +793,23 @@ public class FloatingService extends Service implements BotEngine.Listener {
 
     private void setActionsEnabled(boolean enabled) {
         btnPlay.setEnabled(enabled);
-        btnPause.setEnabled(enabled);
+        btnPause.setEnabled(enabled && engine != null && engine.isRunning() && !engine.isPaused());
         btnScan.setEnabled(enabled);
         btnCalibrate.setEnabled(enabled);
+        btnQuickPlay.setEnabled(enabled);
+        btnQuickStop.setEnabled(enabled && engine != null && engine.isRunning());
+        btnQuickScan.setEnabled(enabled);
+        btnQuickCalibrate.setEnabled(enabled);
+        btnQuickMenu.setEnabled(enabled);
+        btnPanelSmaller.setEnabled(enabled && panelSizeLevel > 0);
+        btnPanelLarger.setEnabled(enabled && panelSizeLevel < PANEL_WIDTH_DP.length - 1);
+        btnQuickDockToggle.setEnabled(enabled);
+    }
+
+    private void showCompactToast(String message) {
+        if (isCompactControllerVisible()) {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void addMiniLog(String message) {
@@ -650,25 +846,33 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void updateControls() {
-        if (engine == null) return;
-        if (!engine.isRunning()) {
-            btnPlay.setText("Старт");
+        if (engine == null || btnPlay == null) return;
+        boolean running = engine.isRunning();
+        boolean active = running && !engine.isPaused();
+        boolean minimum = panelSizeLevel == 0;
+        if (!running) {
+            btnPlay.setText(minimum ? "Пуск" : "Старт");
             btnPlay.setEnabled(true);
             btnPause.setEnabled(false);
         } else if (engine.isPaused()) {
-            btnPlay.setText("Продолжить");
+            btnPlay.setText(minimum ? "Дальше" : "Продолжить");
             btnPlay.setEnabled(true);
             btnPause.setEnabled(false);
         } else {
-            btnPlay.setText("Работает");
+            btnPlay.setText(minimum ? "Идёт" : "Работает");
             btnPlay.setEnabled(false);
             btnPause.setEnabled(true);
         }
-        if (collapsed != null) {
-            collapsed.setContentDescription(engine.isRunning() && !engine.isPaused()
-                    ? "Поставить BB Bot на паузу и открыть меню"
-                    : "Открыть меню BB Bot");
-        }
+
+        btnQuickPlay.setIconResource(active ? R.drawable.ic_pause : R.drawable.ic_play);
+        btnQuickPlay.setContentDescription(active
+                ? "Поставить автоигру на паузу" : "Запустить или продолжить автоигру");
+        btnQuickStop.setEnabled(running);
+        btnQuickDockToggle.setText(quickDockEnabled
+                ? "Вынесенные кнопки: ВКЛ" : "Вынесенные кнопки: ВЫКЛ");
+        collapsed.setContentDescription(active
+                ? "Поставить BB Bot на паузу и открыть меню"
+                : "Открыть меню BB Bot");
     }
 
     @Override
