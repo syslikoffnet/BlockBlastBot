@@ -36,4 +36,10 @@ Do not invoke a globally installed `gradle` executable.
 
 AGP 9.x is intentionally not selected because that plugin line requires a Gradle version newer than the exact 9.0.0 requirement. AGP 8.13.2 keeps the project on the latest pre-9 Android plugin API line while the Gradle runtime remains pinned to 9.0.0.
 
+## Plugin repositories
+
+The project does not contact `plugins.gradle.org`. `settings.gradle` maps the `com.android.application` plugin directly to the exact module `com.android.tools.build:gradle:8.13.2`, then resolves it through `google()` and `mavenCentral()`. AGP dependencies such as Kotlin stdlib and Error Prone annotations are available from Maven Central, so a Plugin Portal timeout cannot disable the build classpath.
+
+Gradle HTTP connection and socket timeouts are set to 120 seconds for slower networks.
+
 The Groovy Android DSL uses assignment syntax (`property = value`) to avoid the space-assignment deprecations reported by Gradle 9.
