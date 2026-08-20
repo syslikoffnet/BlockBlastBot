@@ -707,9 +707,13 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
             }
             float confidence = analyzer.getAnalysisConfidence();
             boolean passed = analyzed && analyzer.isReliable() && existingPieces == 3;
+            String temporalReport = analyzer.getTemporalFrameCount() >= 2
+                    ? Math.round(analyzer.getTemporalStability() * 100f) + "% · "
+                    + analyzer.getTemporalFrameCount() + " кадра"
+                    : "не измерялась для статичного изображения";
             String report = "Поле: " + Math.round(analyzer.getBoardConfidence() * 100f) + "%\n"
                     + piecesReport
-                    + "Стабильность: " + Math.round(analyzer.getTemporalStability() * 100f) + "%\n\n"
+                    + "Стабильность: " + temporalReport + "\n\n"
                     + (passed ? "Все признаки согласованы."
                     : "Нужен кадр с новой тройкой фигур либо ручная проверка точек.\nПричина: "
                     + analyzer.getReliabilityReason());

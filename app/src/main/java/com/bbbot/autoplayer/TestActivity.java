@@ -213,13 +213,17 @@ public class TestActivity extends AppCompatActivity {
         btnSolve.setEnabled(reliable && pieceCount > 0);
         btnCapture.setEnabled(true);
         btnLoad.setEnabled(true);
+        String temporalSummary = analyzer.getTemporalFrameCount() >= 2
+                ? Math.round(analyzer.getTemporalStability() * 100f) + "% · "
+                + analyzer.getTemporalFrameCount() + " кадра"
+                : "не измерялась · загружен один статичный кадр";
 
         summaryReport = (reliable ? "АНАЛИЗ ПРИНЯТ\n" : "АНАЛИЗ ОТКЛОНЁН\n")
                 + analyzer.getReliabilityReason() + "\n\n"
                 + "Поле: " + analyzer.getBoard().filledCount() + "/64 · confidence "
                 + Math.round(analyzer.getBoardConfidence() * 100f) + "%\n"
                 + pieceSummary
-                + "Временная стабильность: " + Math.round(analyzer.getTemporalStability() * 100f) + "%\n\n"
+                + "Временная стабильность: " + temporalSummary + "\n\n"
                 + (pieceCount == 3 ? "Все три фигуры видны."
                 : "Для проверки калибровки рекомендуется новая тройка фигур.");
         detailedReport = analyzer.getDiagnosticInfo(sourceBitmap);

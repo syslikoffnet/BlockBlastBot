@@ -25,6 +25,8 @@ public class ScreenAnalyzer {
     private float boardConfidence;
     private final float[] pieceConfidence = new float[3];
     private float temporalStability = 1f;
+    private int temporalFrameCount;
+    private boolean temporalConsensusRequired;
     private float analysisConfidence;
     private boolean reliable;
     private String reliabilityReason = "Анализ ещё не выполнялся";
@@ -44,6 +46,8 @@ public class ScreenAnalyzer {
     public float getBoardConfidence() { return boardConfidence; }
     public float getPieceConfidence(int index) { return pieceConfidence[index]; }
     public float getTemporalStability() { return temporalStability; }
+    public int getTemporalFrameCount() { return temporalFrameCount; }
+    public boolean hasTemporalConsensus() { return temporalFrameCount >= 3; }
     public float getAnalysisConfidence() { return analysisConfidence; }
     public boolean isReliable() { return reliable; }
     public String getReliabilityReason() { return reliabilityReason; }
@@ -97,6 +101,8 @@ public class ScreenAnalyzer {
             return false;
         }
 
+        temporalFrameCount = captured;
+        temporalConsensusRequired = true;
         temporalStability = captured >= 2
                 ? calculateTemporalStability(frames, captured, width, height) : 0.65f;
         int[] median = captured >= 3
@@ -116,6 +122,8 @@ public class ScreenAnalyzer {
         int[] pixels = new int[width * height];
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
         setLastBitmap(bitmap, false);
+        temporalFrameCount = 1;
+        temporalConsensusRequired = false;
         temporalStability = 1f;
         analyzePixels(pixels, width, height, temporalStability);
         return true;
@@ -126,7 +134,12 @@ public class ScreenAnalyzer {
         cal.scaleToScreen(width, height);
         BoardGeometry geometry = refineGeometryIfSafe(pixels, width, height, cal.toBoardGeometry());
         L("📐 " + width + "×" + height + " | " + geometry);
-        L(String.format("🎞 temporal stability=%.2f", stability));
+        if (temporalFrameCount >= 2) {
+            L(String.format("🎞 temporal stability=%.2f frames=%d",
+                    stability, temporalFrameCount));
+        } else {
+            L("🎞 static image: temporal consensus not measured");
+        }
 
         VisionCore.PixelFrame frame = new VisionCore.PixelFrame(pixels, width, height);
         VisionCore.BoardDetection boardDetection = VisionCore.detectBoard(frame, geometry);
@@ -266,12 +279,22 @@ public class ScreenAnalyzer {
                 reliabilityReason = "Неоднозначный слот фигуры " + (index + 1);
                 return;
             }
-            if (piece.exists && (!piece.isValid() || piece.confidence < 0.72f)) {
-                reliable = false;
-                analysisConfidence = minimum;
-                reliabilityReason = "Форма фигуры " + (index + 1) + " не подтверждена";
-                return;
+            if (piece.exists) {
+                float requiredPieceConfidence = piece.knownShape ? 0.82f : 0.90f;
+                if (!piece.isValid() || piece.confidence < requiredPieceConfidence) {
+                    reliable = false;
+                    analysisConfidence = minimum;
+                    reliabilityReason = "Форма фигуры " + (index + 1)
+                            + " не подтверждена с требуемой точностью";
+                    return;
+                }
             }
+        }
+        if (temporalConsensusRequired && temporalFrameCount < TEMPORAL_FRAMES) {
+            reliable = false;
+            analysisConfidence = Math.min(minimum, 0.50f);
+            reliabilityReason = "Получено недостаточно кадров для безопасного temporal consensus";
+            return;
         }
         if (stability < 0.52f) {
             reliable = false;
@@ -417,9 +440,14 @@ public class ScreenAnalyzer {
                 .append(bitmap.getHeight()).append('\n');
         out.append("Калибровка:\n").append(cal == null ? "null" : cal.toString());
         out.append("\nConfidence: board=").append(String.format("%.2f", boardConfidence))
-                .append(" pieces=").append(Arrays.toString(pieceConfidence))
-                .append(" temporal=").append(String.format("%.2f", temporalStability))
-                .append(" reliable=").append(reliable)
+                .append(" pieces=").append(Arrays.toString(pieceConfidence));
+        if (temporalFrameCount >= 2) {
+            out.append(" temporal=").append(String.format("%.2f", temporalStability))
+                    .append("/").append(temporalFrameCount).append(" frames");
+        } else {
+            out.append(" temporal=N/A (single image)");
+        }
+        out.append(" reliable=").append(reliable)
                 .append("\nПричина: ").append(reliabilityReason);
         out.append("\n\nПоследний лог:\n").append(getAnalysisLog());
         return out.toString();

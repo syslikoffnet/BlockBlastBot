@@ -83,6 +83,25 @@ public class VisionCoreTest {
     }
 
     @Test
+    public void keepsFiveCellLineContiguousWhenOneTileHasLowerContrast() {
+        int[] pixels = render(new Theme(false, false, false));
+        int page = rgb(23, 33, 62);
+        fillRect(pixels, PIECE_X[1] - 110, PIECE_Y - 120,
+                PIECE_X[1] + 110, PIECE_Y + 120, page);
+        for (int row = 0; row < 5; row++) {
+            int color = row == 2 ? rgb(72, 92, 120) : rgb(170, 40, 210);
+            drawTile(pixels, PIECE_X[1] - PIECE_PITCH / 2,
+                    Math.round(PIECE_Y + (row - 2f) * PIECE_PITCH - PIECE_PITCH / 2f),
+                    PIECE_PITCH, color, false);
+        }
+        VisionCore.PieceDetection detection = VisionCore.detectPiece(
+                new VisionCore.PixelFrame(pixels, WIDTH, HEIGHT),
+                PIECE_X[1], PIECE_Y, 210, 250, PIECE_PITCH);
+        assertTrue(detection.exists);
+        assertEquals("5x1:11111", detection.signature());
+    }
+
+    @Test
     public void rejectsGappedOneDimensionalPieceCandidates() {
         assertFalse(VisionCore.isPlausibleCandidateGrid(new int[][]{{1}, {1}, {0}, {1}}));
         assertFalse(VisionCore.isPlausibleCandidateGrid(new int[][]{{1, 0, 1, 1, 1}}));
