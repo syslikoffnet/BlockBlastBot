@@ -1,21 +1,20 @@
 package com.bbbot.autoplayer;
 
-import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.MediaStore;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -32,7 +31,10 @@ import java.io.InputStream;
 
 /** Read-only diagnostics. Physical gestures are intentionally available only from the game overlay. */
 public class TestActivity extends AppCompatActivity {
-    private static final int REQUEST_PICK_IMAGE = 42;
+    private final ActivityResultLauncher<String> imagePicker = registerForActivityResult(
+            new ActivityResultContracts.GetContent(), uri -> {
+                if (uri != null) loadImageFromUri(uri);
+            });
 
     private ImageView ivPreview;
     private TextView tvQuality;
@@ -103,13 +105,7 @@ public class TestActivity extends AppCompatActivity {
     }
 
     private void pickImage() {
-        Intent intent = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-        intent.setType("image/*");
-        try {
-            startActivityForResult(Intent.createChooser(intent, "Снимок Block Blast"), REQUEST_PICK_IMAGE);
-        } catch (Exception error) {
-            toast("Не удалось открыть галерею: " + error.getMessage());
-        }
+        imagePicker.launch("image/*");
     }
 
     private void showCaptureDelay() {
@@ -151,22 +147,16 @@ public class TestActivity extends AppCompatActivity {
         }, "DiagnosticCapture").start();
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_PICK_IMAGE || resultCode != Activity.RESULT_OK
-                || data == null || data.getData() == null) return;
-        Uri uri = data.getData();
+    private void loadImageFromUri(Uri uri) {
         tvSource.setText("Загрузка файла…");
         new Thread(() -> {
             try (InputStream stream = getContentResolver().openInputStream(uri)) {
+                if (stream == null) throw new IllegalStateException("Не удалось открыть изображение");
                 BitmapFactory.Options options = new BitmapFactory.Options();
                 options.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 Bitmap bitmap = BitmapFactory.decodeStream(stream, null, options);
                 if (bitmap == null) throw new IllegalArgumentException("Формат не декодируется");
-                runOnUiThread(() -> {
-                    analyzeBitmap(bitmap, "PNG из галереи");
-                });
+                runOnUiThread(() -> analyzeBitmap(bitmap, "Изображение из хранилища"));
             } catch (Exception error) {
                 runOnUiThread(() -> tvSource.setText("Ошибка загрузки: " + error.getMessage()));
             }

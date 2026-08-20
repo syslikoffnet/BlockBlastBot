@@ -43,10 +43,89 @@ android {
     }
 }
 
+def forbiddenAndroidApiPatterns = [
+        'GestureDescription.GestureResultCallback',
+        'startActivityForResult(',
+        'void onActivityResult(',
+        '.getDefaultDisplay()',
+        'WindowManager.LayoutParams.TYPE_PHONE',
+        'vibrator.vibrate(ms)'
+]
+
+def verifyAndroidApiUsage = tasks.register('verifyAndroidApiUsage') {
+    group = 'verification'
+    description = 'Rejects API-owner mistakes and deprecated calls that previously broke Android builds.'
+    inputs.files(fileTree('src/main/java') { include '**/*.java' })
+    doLast {
+        def violations = []
+        fileTree('src/main/java') { include '**/*.java' }.each { sourceFile ->
+            def text = sourceFile.getText('UTF-8')
+            forbiddenAndroidApiPatterns.each { pattern ->
+                if (text.contains(pattern)) {
+                    violations << "${sourceFile}: forbidden API pattern '${pattern}'"
+                }
+            }
+        }
+        def accessibilitySource = file('src/main/java/com/bbbot/autoplayer/service/BotAccessibilityService.java')
+        if (!accessibilitySource.getText('UTF-8').contains('AccessibilityService.GestureResultCallback')) {
+            violations << "${accessibilitySource}: gesture callback must be owned by AccessibilityService"
+        }
+        if (!violations.isEmpty()) {
+            throw new GradleException(violations.join(System.lineSeparator()))
+        }
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn verifyAndroidApiUsage
+}
+
+tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:deprecation', '-Xlint:unchecked']
+}
+
+def registerKotlinRuntimeCheck = { String variant, String configurationName ->
+    def capitalized = variant.substring(0, 1).toUpperCase() + variant.substring(1)
+    def verificationTask = tasks.register("verify${capitalized}KotlinRuntime") {
+        group = 'verification'
+        description = "Verifies the ${variant} runtime has one merged Kotlin stdlib."
+        doLast {
+            def components = configurations.getByName(configurationName)
+                    .incoming.resolutionResult.allComponents
+            def kotlinStdlib = components.findAll {
+                it.moduleVersion != null
+                        && it.moduleVersion.group == 'org.jetbrains.kotlin'
+                        && it.moduleVersion.name.startsWith('kotlin-stdlib')
+            }
+            def legacy = kotlinStdlib.findAll {
+                it.moduleVersion.name == 'kotlin-stdlib-jdk7'
+                        || it.moduleVersion.name == 'kotlin-stdlib-jdk8'
+            }
+            if (!legacy.isEmpty()) {
+                throw new GradleException("Legacy Kotlin runtime modules remain: ${legacy*.moduleVersion}")
+            }
+            def versions = kotlinStdlib.findAll { it.moduleVersion.name == 'kotlin-stdlib' }
+                    .collect { it.moduleVersion.version }.toSet()
+            def expectedVersions = [kotlinRuntimeVersion].toSet()
+            if (!versions.isEmpty() && versions != expectedVersions) {
+                throw new GradleException("Kotlin stdlib versions are not aligned: ${versions}")
+            }
+        }
+    }
+    tasks.matching { it.name == "check${capitalized}DuplicateClasses" }.configureEach {
+        dependsOn verificationTask
+    }
+}
+
+registerKotlinRuntimeCheck('debug', 'debugRuntimeClasspath')
+registerKotlinRuntimeCheck('release', 'releaseRuntimeClasspath')
+
 dependencies {
     // Align every transitive Kotlin runtime component to one class-compatible version.
     implementation platform("org.jetbrains.kotlin:kotlin-bom:${kotlinRuntimeVersion}")
 
+    implementation 'androidx.activity:activity:1.6.1'
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.core:core:1.10.1'
     implementation 'com.google.android.material:material:1.9.0'

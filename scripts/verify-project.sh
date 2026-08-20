@@ -1,0 +1,33 @@
+#!/usr/bin/env sh
+set -eu
+
+MODE="${1:---static}"
+
+./scripts/verify-gradle-9.sh --static
+sha256sum -c SHA256SUMS >/dev/null
+
+if grep -R -n -E 'GestureDescription\.GestureResultCallback|startActivityForResult\(|void onActivityResult\(|\.getDefaultDisplay\(\)|WindowManager\.LayoutParams\.TYPE_PHONE|vibrator\.vibrate\(ms\)' app/src/main/java; then
+    echo 'Forbidden or deprecated Android API usage found' >&2
+    exit 1
+fi
+
+grep -Fq 'AccessibilityService.GestureResultCallback' \
+    app/src/main/java/com/bbbot/autoplayer/service/BotAccessibilityService.java || {
+    echo 'Correct AccessibilityService gesture callback is missing' >&2
+    exit 1
+}
+
+if find app/src/main/java -type f -name '*.bak' | grep -q .; then
+    echo 'Obsolete Java backup files found' >&2
+    exit 1
+fi
+
+if [ "$MODE" = '--full' ]; then
+    ./gradlew --stop
+    ./gradlew --refresh-dependencies clean :app:verifyAndroidApiUsage testDebugUnitTest :app:assembleDebug
+elif [ "$MODE" != '--static' ]; then
+    echo 'Usage: ./scripts/verify-project.sh [--static|--full]' >&2
+    exit 2
+fi
+
+echo "Project verification ${MODE}: PASS"

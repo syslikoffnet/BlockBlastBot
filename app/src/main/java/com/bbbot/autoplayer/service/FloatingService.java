@@ -142,13 +142,10 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private void setupFloatingWindow() {
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         rootView = LayoutInflater.from(this).inflate(R.layout.layout_floating, null);
-        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
         overlayParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                type,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         overlayParams.gravity = Gravity.TOP | Gravity.START;
@@ -410,8 +407,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void clampPosition(boolean snapToEdge) {
-        DisplayMetrics metrics = new DisplayMetrics();
-        windowManager.getDefaultDisplay().getMetrics(metrics);
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
         int width = rootView.getWidth() > 0 ? rootView.getWidth() : dp(62);
         int height = rootView.getHeight() > 0 ? rootView.getHeight() : dp(62);
         int margin = dp(8);
@@ -573,8 +569,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private int pendingFlags() {
-        return PendingIntent.FLAG_UPDATE_CURRENT
-                | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
     }
 
     private void updateNotification(String state) {

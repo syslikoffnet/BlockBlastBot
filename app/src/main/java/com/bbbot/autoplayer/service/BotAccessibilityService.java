@@ -47,8 +47,8 @@ public class BotAccessibilityService extends AccessibilityService {
         GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
         CountDownLatch completed = new CountDownLatch(1);
         AtomicBoolean success = new AtomicBoolean(false);
-        GestureDescription.GestureResultCallback callback =
-                new GestureDescription.GestureResultCallback() {
+        AccessibilityService.GestureResultCallback callback =
+                new AccessibilityService.GestureResultCallback() {
                     @Override
                     public void onCompleted(GestureDescription gestureDescription) {
                         success.set(true);

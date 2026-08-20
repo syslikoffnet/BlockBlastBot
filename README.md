@@ -103,10 +103,11 @@
 Сборка жёстко зафиксирована на **Gradle 9.0.0** (ни выше, ни ниже), **AGP 8.13.2** и JDK 17. `settings.gradle` останавливает сборку при любой другой версии Gradle, а Wrapper проверяет официальный SHA-256 дистрибутива. Android plugin разрешается напрямую через `google()` и `mavenCentral()` — Plugin Portal не используется и не может заблокировать classpath тайм-аутом. Kotlin BOM и dependency substitution не допускают одновременного попадания старых `kotlin-stdlib-jdk7/jdk8` и объединённого stdlib в APK. Полная фиксация toolchain описана в [`docs/GRADLE_9.md`](docs/GRADLE_9.md).
 
 ```bash
-./scripts/verify-gradle-9.sh
-./gradlew --version
-./gradlew clean testDebugUnitTest assembleDebug
+./scripts/verify-project.sh --static
+./scripts/verify-project.sh --full
 ```
+
+Подробный журнал исправленных build-проблем и уровней проверки находится в [`docs/BUILD_AUDIT.md`](docs/BUILD_AUDIT.md).
 
 ## Ограничение
 

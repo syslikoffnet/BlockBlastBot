@@ -4,15 +4,15 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
-import android.provider.MediaStore;
+import android.os.VibratorManager;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
@@ -23,6 +23,8 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -45,9 +47,13 @@ import java.util.Deque;
 
 public class CalibrationOverlayActivity extends AppCompatActivity {
 
-    private static final int REQUEST_PICK_IMAGE = 77, REQUEST_OPEN_FILE = 78;
     private static final int HISTORY_LIMIT = 30;
     private static final float MIN_SCALE = 1f, MAX_SCALE = 15f;
+
+    private final ActivityResultLauncher<String> imagePicker = registerForActivityResult(
+            new ActivityResultContracts.GetContent(), uri -> {
+                if (uri != null) loadBitmapFromUri(uri);
+            });
 
     // === UI ===
     private ImageView ivScreen;
@@ -102,8 +108,8 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         setContentView(R.layout.activity_calibration_overlay);
         bindViews();
         cal.load(this);
-        new Thread(RootShell::init).start();
-        vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+        new Thread(RootShell::init, "CalibrationRootInit").start();
+        vibrator = resolveVibrator();
         setupPrecisionControls();
         setupZoomPan();
         setupTouchHandler();
@@ -435,27 +441,11 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
     // ═══════════════════════════════════════════════════════════════
     private void showLoadMenu() {
         new AlertDialog.Builder(this).setTitle("Откуда загрузить?")
-                .setItems(new String[]{"📷 Из галереи", "📁 Из файла", "📋 Из буфера"},
-                    (d, w) -> {
-                        if (w == 0) pickFromGallery();
-                        else if (w == 1) pickFromFile();
+                .setItems(new String[]{"Выбрать изображение", "Вставить изображение из буфера"},
+                    (dialog, which) -> {
+                        if (which == 0) imagePicker.launch("image/*");
                         else pasteFromClipboard();
                     }).show();
-    }
-
-    private void pickFromGallery() {
-        Intent i = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-        i.setType("image/*");
-        try { startActivityForResult(Intent.createChooser(i, "Выберите"), REQUEST_PICK_IMAGE); }
-        catch (Exception e) { toast("Ошибка: " + e.getMessage()); }
-    }
-
-    private void pickFromFile() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("image/*");
-        try { startActivityForResult(i, REQUEST_OPEN_FILE); }
-        catch (Exception e) { toast("Ошибка: " + e.getMessage()); }
     }
 
     private void pasteFromClipboard() {
@@ -470,30 +460,23 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
         } catch (Exception e) { toast("Ошибка: " + e.getMessage()); }
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if ((requestCode == REQUEST_PICK_IMAGE || requestCode == REQUEST_OPEN_FILE)
-                && resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
-            loadBitmapFromUri(data.getData());
-        }
-    }
-
     private void loadBitmapFromUri(Uri uri) {
         tvInstruction.setText("Загружаю...");
         new Thread(() -> {
-            try {
-                InputStream stream = getContentResolver().openInputStream(uri);
+            try (InputStream stream = getContentResolver().openInputStream(uri)) {
+                if (stream == null) throw new IllegalStateException("Не удалось открыть изображение");
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 Bitmap bmp = BitmapFactory.decodeStream(stream, null, opts);
-                if (stream != null) stream.close();
-                if (bmp == null) { runOnUiThread(() -> toast("❌ Не декодируется")); return; }
+                if (bmp == null) {
+                    runOnUiThread(() -> toast("Изображение не декодируется"));
+                    return;
+                }
                 runOnUiThread(() -> onBitmapReady(bmp));
             } catch (Exception e) {
-                runOnUiThread(() -> tvInstruction.setText("❌ " + e.getMessage()));
+                runOnUiThread(() -> tvInstruction.setText("Ошибка загрузки: " + e.getMessage()));
             }
-        }).start();
+        }, "CalibrationImageLoader").start();
     }
 
     private void showCaptureDelayMenu() {
@@ -1316,14 +1299,21 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
     // ═══════════════════════════════════════════════════════════════
     //  HAPTIC & TOAST
     // ═══════════════════════════════════════════════════════════════
+    @SuppressWarnings("deprecation")
+    private Vibrator resolveVibrator() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            VibratorManager manager = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            return manager == null ? null : manager.getDefaultVibrator();
+        }
+        return (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
     private void hapticTick() { doHaptic(15, VibrationEffect.DEFAULT_AMPLITUDE); }
     private void hapticSuccess() { doHaptic(40, 200); }
     private void doHaptic(int ms, int amp) {
         if (vibrator == null) return;
         try {
-            if (android.os.Build.VERSION.SDK_INT >= 26)
-                vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
-            else vibrator.vibrate(ms);
+            vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
         } catch (Exception ignored) {}
     }
     private void toast(String msg) { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); }
