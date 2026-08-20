@@ -6,6 +6,5 @@
     android:canRetrieveWindowContent="false"
     android:canPerformGestures="true"
     android:description="@string/accessibility_description"
-    android:notificationTimeout="100"
-    android:packageNames="com.block.juggle"
+    android:notificationTimeout="50"
     android:settingsActivity="com.bbbot.autoplayer.MainActivity" />

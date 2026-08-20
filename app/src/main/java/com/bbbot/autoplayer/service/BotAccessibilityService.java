@@ -1,6 +1,7 @@
 package com.bbbot.autoplayer.service;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
 import android.os.Build;
@@ -9,6 +10,8 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
+
+import com.bbbot.autoplayer.util.GameIntegration;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -24,11 +27,26 @@ public class BotAccessibilityService extends AccessibilityService {
     public void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
-        Log.i(TAG, "Accessibility connected!");
+        // Apply this dynamically as well as in XML so Android cannot retain the
+        // old game-only package filter after an in-place APK update.
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info != null) {
+            info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+            info.packageNames = null;
+            info.notificationTimeout = 50L;
+            setServiceInfo(info);
+        }
+        GameIntegration.setAccessibilityTrackingActive(true);
+        Log.i(TAG, "Accessibility connected; all-package foreground tracking enabled");
     }
 
     @Override
-    public void onAccessibilityEvent(AccessibilityEvent event) { }
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return;
+        }
+        GameIntegration.noteAccessibilityForeground(event.getPackageName());
+    }
 
     @Override
     public void onInterrupt() {
@@ -111,6 +129,7 @@ public class BotAccessibilityService extends AccessibilityService {
     public void onDestroy() {
         FloatingService service = FloatingService.getInstance();
         if (service != null) service.emergencyPause();
+        GameIntegration.setAccessibilityTrackingActive(false);
         instance = null;
         super.onDestroy();
     }

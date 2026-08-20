@@ -22,8 +22,8 @@ android {
         applicationId = 'com.bbbot.autoplayer'
         minSdk = 26
         targetSdk = 33
-        versionCode = 7
-        versionName = '3.5'
+        versionCode = 8
+        versionName = '3.6'
     }
 
     buildTypes {
@@ -56,6 +56,7 @@ def verifyAndroidApiUsage = tasks.register('verifyAndroidApiUsage') {
     group = 'verification'
     description = 'Rejects API-owner mistakes and deprecated calls that previously broke Android builds.'
     inputs.files(fileTree('src/main/java') { include '**/*.java' })
+    inputs.file('src/main/res/xml/accessibility_config.xml')
     doLast {
         def violations = []
         fileTree('src/main/java') { include '**/*.java' }.each { sourceFile ->
@@ -67,8 +68,21 @@ def verifyAndroidApiUsage = tasks.register('verifyAndroidApiUsage') {
             }
         }
         def accessibilitySource = file('src/main/java/com/bbbot/autoplayer/service/BotAccessibilityService.java')
-        if (!accessibilitySource.getText('UTF-8').contains('AccessibilityService.GestureResultCallback')) {
+        def accessibilityText = accessibilitySource.getText('UTF-8')
+        if (!accessibilityText.contains('AccessibilityService.GestureResultCallback')) {
             violations << "${accessibilitySource}: gesture callback must be owned by AccessibilityService"
+        }
+        def accessibilityConfig = file('src/main/res/xml/accessibility_config.xml')
+        if (!accessibilityText.contains('GameIntegration.noteAccessibilityForeground(')
+                || !accessibilityText.contains('info.packageNames = null')
+                || accessibilityConfig.getText('UTF-8').contains('android:packageNames=')) {
+            violations << "${accessibilitySource}: all-package foreground tracking is missing"
+        }
+        def integrationSource = file('src/main/java/com/bbbot/autoplayer/util/GameIntegration.java')
+        def rootSource = file('src/main/java/com/bbbot/autoplayer/util/RootShell.java')
+        if (!integrationSource.getText('UTF-8').contains('dumpsys window displays')
+                || !rootSource.getText('UTF-8').contains('RootOutputDrainer')) {
+            violations << "Foreground root fallback or non-blocking output drain is missing"
         }
         def floatingSource = file('src/main/java/com/bbbot/autoplayer/service/FloatingService.java')
         def floatingText = floatingSource.getText('UTF-8')
@@ -85,6 +99,7 @@ def verifyAndroidApiUsage = tasks.register('verifyAndroidApiUsage') {
         }
         if (!floatingText.contains('changePanelSize(int delta)')
                 || !floatingText.contains('KEY_QUICK_DOCK_ENABLED')
+                || !floatingText.contains('verifyGameForegroundAsync(')
                 || !floatingText.contains('stopAutomationOnly()')) {
             violations << "${floatingSource}: adjustable panel or detached quick controls are missing"
         }

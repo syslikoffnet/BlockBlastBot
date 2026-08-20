@@ -80,7 +80,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
         bindViews();
         bindActions();
-        appendLog("[APP] BB Bot 3.5 · безопасный режим");
+        appendLog("[APP] BB Bot 3.6 · безопасный режим");
         appendLog("[INFO] Поддерживаемый профиль: Block Blast Classic 8×8");
         checkRootAsync();
     }

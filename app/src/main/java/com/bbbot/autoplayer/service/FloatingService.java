@@ -102,6 +102,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private boolean calibrationLoaded;
     private int panelSizeLevel;
     private boolean quickDockEnabled;
+    private boolean foregroundCheckInProgress;
     private final StringBuilder miniLog = new StringBuilder();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean overlayAttached;
@@ -317,12 +318,34 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void startAutomation() {
-        if (!GameIntegration.isGameForeground()) {
-            setPanelStatus("Откройте Block Blast · Classic", R.color.status_warn);
-            addMiniLog("Старт заблокирован: игра не на переднем плане");
-            showCompactToast("Откройте Block Blast Classic");
+        verifyGameForegroundAsync(this::startAutomationAfterForegroundConfirmed);
+    }
+
+    private void verifyGameForegroundAsync(Runnable confirmedAction) {
+        if (foregroundCheckInProgress) {
+            showCompactToast("Проверка активного окна уже выполняется");
             return;
         }
+        foregroundCheckInProgress = true;
+        setActionsEnabled(false);
+        setPanelStatus("Проверяем активное окно…", R.color.accent);
+        new Thread(() -> {
+            boolean gameForeground = GameIntegration.isGameForeground();
+            main.post(() -> {
+                foregroundCheckInProgress = false;
+                if (!overlayAttached || engine == null) return;
+                setActionsEnabled(true);
+                updateControls();
+                if (!gameForeground) {
+                    reportForegroundFailure();
+                    return;
+                }
+                confirmedAction.run();
+            });
+        }, "ForegroundCheck").start();
+    }
+
+    private void startAutomationAfterForegroundConfirmed() {
         calibrationLoaded = calibration.load(this);
         if (!calibrationLoaded || !"classic-8x8".equals(calibration.layoutProfile)) {
             setPanelStatus("Нужна калибровка", R.color.status_error);
@@ -347,11 +370,11 @@ public class FloatingService extends Service implements BotEngine.Listener {
             showCompactToast("Автосканирование уже работает");
             return;
         }
-        if (!GameIntegration.isGameForeground()) {
-            setPanelStatus("Игра не на переднем плане", R.color.status_warn);
-            showCompactToast("Откройте Block Blast Classic");
-            return;
-        }
+        verifyGameForegroundAsync(this::runSingleScanAfterForegroundConfirmed);
+    }
+
+    private void runSingleScanAfterForegroundConfirmed() {
+        if (engine.isRunning() && !engine.isPaused()) return;
         setActionsEnabled(false);
         setPanelStatus("Сканируем 3 кадра…", R.color.accent);
         if (!onAutomationVisibilityChanged(true)) {
@@ -395,11 +418,11 @@ public class FloatingService extends Service implements BotEngine.Listener {
             showCompactToast("Сначала поставьте автоигру на паузу");
             return;
         }
-        if (!GameIntegration.isGameForeground()) {
-            setPanelStatus("Откройте Classic 8×8", R.color.status_warn);
-            showCompactToast("Откройте Block Blast Classic");
-            return;
-        }
+        verifyGameForegroundAsync(this::doQuickCalibrationAfterForegroundConfirmed);
+    }
+
+    private void doQuickCalibrationAfterForegroundConfirmed() {
+        if (engine.isRunning() && !engine.isPaused()) return;
         setActionsEnabled(false);
         setPanelStatus("Ищем поле 8×8…", R.color.accent);
         if (!onAutomationVisibilityChanged(true)) {
@@ -806,6 +829,25 @@ public class FloatingService extends Service implements BotEngine.Listener {
         btnQuickDockToggle.setEnabled(enabled);
     }
 
+    private void reportForegroundFailure() {
+        String diagnostic = GameIntegration.getLastForegroundDiagnostic();
+        String shortMessage;
+        if (diagnostic.startsWith("Accessibility: ")) {
+            int separator = diagnostic.indexOf(" · ");
+            String packageName = separator > 0
+                    ? diagnostic.substring("Accessibility: ".length(), separator)
+                    : diagnostic.substring("Accessibility: ".length());
+            shortMessage = "Android видит: " + packageName;
+        } else if (diagnostic.contains("OTHER_APP")) {
+            shortMessage = "Android видит другое активное окно";
+        } else {
+            shortMessage = "Root не определил активное окно";
+        }
+        setPanelStatus(shortMessage, R.color.status_warn);
+        addMiniLog("Фокус: " + diagnostic);
+        showCompactToast(shortMessage);
+    }
+
     private void showCompactToast(String message) {
         if (isCompactControllerVisible()) {
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
@@ -878,9 +920,11 @@ public class FloatingService extends Service implements BotEngine.Listener {
     @Override
     public void onStatus(String status) {
         String normalized = status.toLowerCase();
-        int color = normalized.contains("останов") || normalized.contains("ошиб")
+        int color = normalized.contains("ошиб") || normalized.contains("защит")
                 ? R.color.status_error
                 : (normalized.contains("пауза") || normalized.contains("откройте")
+                || normalized.contains("фокус") || normalized.contains("не подтверж")
+                || normalized.contains("останов")
                 ? R.color.status_warn : R.color.status_ok);
         setPanelStatus(status, color);
         updateControls();

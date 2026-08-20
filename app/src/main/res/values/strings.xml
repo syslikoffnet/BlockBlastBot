@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">BB Bot</string>
-    <string name="accessibility_description">BB Bot выполняет один непрерывный drag-жест только поверх официального Block Blast после проверки кадра.</string>
+    <string name="accessibility_description">BB Bot отслеживает только пакет активного окна и выполняет drag-жест лишь поверх официального Block Blast после проверки кадра.</string>
 </resources>

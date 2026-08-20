@@ -34,6 +34,10 @@ The full controller now has four persisted sizes from 210 dp to 326 dp. The mini
 
 Starting or resuming automation replaces the full menu with that quick dock or a tiny fallback bubble. A geometry-based planner evaluates the calibrated board and complete piece-tray rectangles at the current display scale, then chooses a visible edge position with minimum overlap and persists it. Opening the menu during an active run pauses the worker before expanding. For every capture and drag, the complete compact controller is independently hidden by view visibility, view/window alpha and `FLAG_NOT_TOUCHABLE`; the worker proceeds only if the `WindowManager` update reports success.
 
+### False “game is not running” result
+
+Foreground detection no longer depends on one `dumpsys window windows | grep` format. The Accessibility service receives only window-state events but does so across all packages, records the latest foreground package, and dynamically clears the previous game-only filter after an in-place update. If no usable event exists, a pure parser accepts current-focus formats from WindowManager, InputDispatcher and ActivityManager across Android versions. Root stdout/stderr is drained concurrently while the process runs, avoiding the pipe-buffer deadlock that previously returned an empty result. Start, scan and calibration perform this potentially slow fallback off the main thread and show an immediate progress state. A non-game package still fails closed, and the exact evidence source is included in the overlay log.
+
 ## Verification layers
 
 - exact Gradle 9.0.0 URL and official checksums;
@@ -43,7 +47,7 @@ Starting or resuming automation replaces the full menu with that quick dock or a
 - Java syntax parsing;
 - AAPT2 resource compilation;
 - XML and resource-ID consistency;
-- JVM unit tests for vision, geometry, solver, move verification and safe overlay placement;
+- JVM unit tests for vision, geometry, solver, move verification, safe overlay placement and cross-version foreground parsing;
 - repository-wide `SHA256SUMS`;
 - reproducible full-build command in `scripts/verify-project.sh --full`.
 

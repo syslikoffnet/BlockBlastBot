@@ -61,32 +61,55 @@ public class RootShell {
         }
     }
 
-    /** Runs a short root command and returns stdout for safety/readiness checks. */
+    /**
+     * Runs a bounded root command while continuously draining its output.
+     * Waiting before reading can deadlock dumpsys when the pipe buffer fills,
+     * which previously turned a valid foreground game into an empty result.
+     */
     public static String execForOutput(String command, int timeoutMs) {
         Process process = null;
+        Thread drainer = null;
+        final StringBuilder output = new StringBuilder();
         try {
-            process = Runtime.getRuntime().exec(new String[]{"su", "-c", command});
+            process = new ProcessBuilder("su", "-c", command)
+                    .redirectErrorStream(true)
+                    .start();
+            final Process runningProcess = process;
+            drainer = new Thread(() -> {
+                try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(runningProcess.getInputStream()))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        synchronized (output) {
+                            if (output.length() < 262144) {
+                                int remaining = 262144 - output.length();
+                                output.append(line, 0, Math.min(line.length(), remaining)).append('\n');
+                            }
+                        }
+                    }
+                } catch (Exception error) {
+                    Log.w(TAG, "Output drainer closed: " + command, error);
+                }
+            }, "RootOutputDrainer");
+            drainer.setDaemon(true);
+            drainer.start();
+
             boolean finished = process.waitFor(Math.max(500, timeoutMs),
                     java.util.concurrent.TimeUnit.MILLISECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-                return "";
+            if (!finished) process.destroyForcibly();
+            drainer.join(1000L);
+            synchronized (output) {
+                return output.toString();
             }
-            java.io.BufferedReader reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(process.getInputStream()));
-            StringBuilder output = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null && output.length() < 65536) {
-                output.append(line).append('\n');
-            }
-            reader.close();
-            return output.toString();
         } catch (Exception error) {
             Log.e(TAG, "execForOutput failed: " + command, error);
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-            return "";
+            synchronized (output) {
+                return output.toString();
+            }
         } finally {
             if (process != null) process.destroy();
+            if (drainer != null && drainer.isAlive()) drainer.interrupt();
         }
     }
 

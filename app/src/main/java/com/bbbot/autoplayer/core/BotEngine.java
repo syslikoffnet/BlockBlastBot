@@ -123,8 +123,8 @@ public class BotEngine {
             try {
                 log("\n━━━ ЦИКЛ #" + (moveCount + 1) + " ━━━");
                 if (!GameIntegration.isGameForeground()) {
-                    emit("Откройте Block Blast · Classic");
-                    log("[WAIT] Защитная проверка: игра не на переднем плане");
+                    emit("Фокус Block Blast не подтверждён");
+                    log("[WAIT] Фокус: " + GameIntegration.getLastForegroundDiagnostic());
                     continue;
                 }
                 overlayHidden = setAutomationHidden(true);
@@ -187,7 +187,8 @@ public class BotEngine {
                 log("[🤖] " + move + " | anchor=" + piece.anchorRow + ',' + piece.anchorCol);
                 if (!running || paused) continue;
                 if (!GameIntegration.isGameForeground()) {
-                    pauseWithError("Фокус ушёл из Block Blast перед жестом. Ход отменён.");
+                    pauseWithError("Фокус ушёл из Block Blast перед жестом. Ход отменён. "
+                            + GameIntegration.getLastForegroundDiagnostic());
                     continue;
                 }
                 overlayHidden = setAutomationHidden(true);
@@ -209,7 +210,8 @@ public class BotEngine {
                     log("[↻] Первый жест не изменил поле; один безопасный медленный повтор");
                     if (!running || paused) continue;
                     if (!GameIntegration.isGameForeground()) {
-                        pauseWithError("Фокус ушёл из игры перед повторным жестом.");
+                        pauseWithError("Фокус ушёл из игры перед повторным жестом. "
+                                + GameIntegration.getLastForegroundDiagnostic());
                         continue;
                     }
                     if (!executor.execute(move, piece, 250)) {
