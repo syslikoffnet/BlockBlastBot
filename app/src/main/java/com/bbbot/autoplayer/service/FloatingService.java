@@ -16,6 +16,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -143,12 +144,24 @@ public class FloatingService extends Service implements BotEngine.Listener {
         try {
             setupFloatingWindow();
         } catch (Exception error) {
-            failOverlayStartup("Не удалось добавить плавающее окно: " + error.getMessage(), error);
+            failOverlayStartup("Не удалось добавить плавающее окно: "
+                    + describeThrowable(error), error);
             return;
         }
         new Thread(RootShell::init, "OverlayRootInit").start();
         addMiniLog("Classic 8×8 · безопасная проверка включена");
         updateNotification("Плавающая панель отображается");
+    }
+
+    private static String describeThrowable(Throwable error) {
+        if (error == null) return "неизвестная ошибка";
+        Throwable deepest = error;
+        while (deepest.getCause() != null && deepest.getCause() != deepest) {
+            deepest = deepest.getCause();
+        }
+        String detail = deepest.getMessage();
+        return deepest.getClass().getSimpleName()
+                + (detail == null || detail.trim().isEmpty() ? "" : ": " + detail);
     }
 
     private void failOverlayStartup(String message, Throwable error) {
@@ -180,7 +193,10 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private void setupFloatingWindow() {
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (windowManager == null) throw new IllegalStateException("WindowManager недоступен");
-        rootView = LayoutInflater.from(this).inflate(R.layout.layout_floating, null);
+        // A Service context does not reliably carry MaterialComponents theme attributes.
+        // Inflate through an explicit themed wrapper or the first MaterialButton fails.
+        ContextThemeWrapper themedContext = new ContextThemeWrapper(this, R.style.Theme_BBBot);
+        rootView = LayoutInflater.from(themedContext).inflate(R.layout.layout_floating, null);
         if (rootView == null) throw new IllegalStateException("Разметка панели не загружена");
         overlayParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,

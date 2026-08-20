@@ -83,6 +83,14 @@ public class VisionCoreTest {
     }
 
     @Test
+    public void rejectsGappedOneDimensionalPieceCandidates() {
+        assertFalse(VisionCore.isPlausibleCandidateGrid(new int[][]{{1}, {1}, {0}, {1}}));
+        assertFalse(VisionCore.isPlausibleCandidateGrid(new int[][]{{1, 0, 1, 1, 1}}));
+        assertTrue(VisionCore.isPlausibleCandidateGrid(new int[][]{{1}, {1}, {1}, {1}, {1}}));
+        assertTrue(VisionCore.isPlausibleCandidateGrid(new int[][]{{1, 0, 0}, {1, 1, 1}}));
+    }
+
+    @Test
     public void rejectsAStableFrameWithAnUnclearedFullLine() {
         int[] pixels = render(new Theme(false, false, false));
         for (int col = 0; col < 8; col++) {

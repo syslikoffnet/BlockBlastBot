@@ -21,6 +21,11 @@ grep -Fq 'isOverlayAttached()' \
     echo 'Floating overlay attachment handshake is missing' >&2
     exit 1
 }
+grep -Fq 'ContextThemeWrapper' \
+    app/src/main/java/com/bbbot/autoplayer/service/FloatingService.java || {
+    echo 'Floating Material layout is not inflated with an explicit theme' >&2
+    exit 1
+}
 
 if find app/src/main/java -type f -name '*.bak' | grep -q .; then
     echo 'Obsolete Java backup files found' >&2

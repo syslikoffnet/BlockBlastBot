@@ -118,6 +118,7 @@ public final class VisionCore {
         float separation;
         float noise;
         boolean known;
+        boolean connected;
 
         String signature() {
             StringBuilder sb = new StringBuilder();
@@ -313,7 +314,7 @@ public final class VisionCore {
                                     CellScore cell = ranked.get(i);
                                     grid[cell.row][cell.col] = 1;
                                 }
-                                if (!touchesEveryBoundingSide(grid)) continue;
+                                if (!isPlausibleCandidateGrid(grid)) continue;
 
                                 List<Float> positive = new ArrayList<>();
                                 List<Float> negative = new ArrayList<>(outsideValues);
@@ -338,6 +339,7 @@ public final class VisionCore {
                                         ? ranked.get(blocks).value : negativeCeiling;
                                 float rankGap = ranked.get(blocks - 1).value - nextValue;
                                 boolean known = isKnownShape(grid);
+                                boolean connected = isFourConnected(grid);
                                 float positiveMean = mean(positive);
                                 float positiveStd = std(positive, positiveMean);
                                 float score = separation * 4.2f
@@ -345,8 +347,9 @@ public final class VisionCore {
                                         + positiveMean * 0.20f
                                         + Math.min(20f, Math.max(0f, rankGap)) * 0.9f
                                         - positiveStd * 0.12f
-                                        + (known ? 28f : 0f)
-                                        + (isFourConnected(grid) ? 3f : 0f);
+                                        + (known ? 40f : 0f)
+                                        + ((rows == 1 || cols == 1) ? blocks * 10f : 0f)
+                                        + (connected ? 8f : (known ? 0f : -55f));
 
                                 PieceCandidate candidate = new PieceCandidate();
                                 candidate.grid = deepCopy(grid);
@@ -357,6 +360,7 @@ public final class VisionCore {
                                 candidate.separation = separation;
                                 candidate.noise = Math.max(background.spread, outsideMedian);
                                 candidate.known = known;
+                                candidate.connected = connected;
 
                                 int[] anchor = nearestOccupiedToCentre(grid);
                                 candidate.anchorRow = anchor[0];
@@ -403,6 +407,7 @@ public final class VisionCore {
                 + clamp01(scoreGap / 30f) * 0.13f
                 + (best.known ? 0.08f : 0.02f);
         confidence = clamp01(confidence);
+        if (!best.known && !best.connected) confidence = Math.min(confidence, 0.64f);
 
         out.exists = true;
         out.shape = deepCopy(best.grid);
@@ -417,7 +422,8 @@ public final class VisionCore {
         out.knownShape = best.known;
         out.confidence = confidence;
         out.reason = best.known ? "Форма совпала с библиотекой"
-                : "Новая форма распознана по решётке";
+                : (best.connected ? "Новая связная форма распознана по решётке"
+                : "Новая разрывная форма требует ручной проверки");
         if (clippedArea) {
             out.confidence = Math.min(out.confidence, 0.55f);
             out.reason += "; зона обрезана краем экрана";
@@ -764,6 +770,21 @@ public final class VisionCore {
         }
         if (values.isEmpty()) values.add(0f);
         return values;
+    }
+
+    static boolean isPlausibleCandidateGrid(int[][] grid) {
+        if (grid == null || grid.length == 0 || grid[0].length == 0) return false;
+        if (!touchesEveryBoundingSide(grid)) return false;
+        int rows = grid.length;
+        int cols = grid[0].length;
+        if (rows == 1 || cols == 1) {
+            // A one-dimensional Block Blast line is contiguous. Rejecting gapped
+            // masks prevents a weak cell from turning a real 5-line into 1101.
+            for (int[] row : grid) {
+                for (int value : row) if (value != 1) return false;
+            }
+        }
+        return true;
     }
 
     private static boolean touchesEveryBoundingSide(int[][] grid) {

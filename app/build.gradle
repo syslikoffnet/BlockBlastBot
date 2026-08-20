@@ -73,8 +73,9 @@ def verifyAndroidApiUsage = tasks.register('verifyAndroidApiUsage') {
         def floatingSource = file('src/main/java/com/bbbot/autoplayer/service/FloatingService.java')
         def floatingText = floatingSource.getText('UTF-8')
         if (!floatingText.contains('WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY')
-                || !floatingText.contains('isOverlayAttached()')) {
-            violations << "${floatingSource}: verified application overlay handshake is missing"
+                || !floatingText.contains('isOverlayAttached()')
+                || !floatingText.contains('ContextThemeWrapper')) {
+            violations << "${floatingSource}: themed and verified application overlay handshake is missing"
         }
         if (!violations.isEmpty()) {
             throw new GradleException(violations.join(System.lineSeparator()))

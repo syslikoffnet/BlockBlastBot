@@ -22,7 +22,11 @@ The gallery flows use Activity Result APIs. Legacy `startActivityForResult` / `o
 
 ### Floating overlay startup
 
-The service now verifies overlay permission before inflation, clamps persisted coordinates before `addView`, records the exact startup error, confirms `View.isAttachedToWindow()`, and only opens Block Blast after the main activity receives that confirmation. A failed overlay presents a retry/settings dialog instead of silently disappearing.
+The service inflates Material controls through an explicit `ContextThemeWrapper`, verifies overlay permission, clamps persisted coordinates before `addView`, records the deepest startup exception, confirms `View.isAttachedToWindow()`, and only opens Block Blast after the main activity receives that confirmation. A failed overlay presents a retry/settings dialog instead of silently disappearing.
+
+### Piece-shape diagnostics
+
+One-dimensional candidates must now be fully contiguous, so a weakly lit cell cannot convert a real 5-cell line into a shape such as `1101`. Unknown disconnected candidates are confidence-capped, and every preview piece is independently scaled to fit its slot. The screenshot preview uses a calibrated board/tray crop while retaining the full frame on tap.
 
 ## Verification layers
 
