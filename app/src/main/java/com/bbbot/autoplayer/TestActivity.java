@@ -55,6 +55,7 @@ public class TestActivity extends AppCompatActivity {
     private GameSolver.Solution lastSolution;
     private Bitmap sourceBitmap;
     private Bitmap overlayBitmap;
+    private Bitmap previewBitmap;
     private boolean detailsVisible;
     private String summaryReport = "";
     private String detailedReport = "";
@@ -192,8 +193,7 @@ public class TestActivity extends AppCompatActivity {
     private void showResults() {
         Piece[] pieces = copyPieces();
         boardView.setAnalysis(analyzer.getBoard(), pieces);
-        overlayBitmap = ScreenCapture.drawCalibrationOverlay(sourceBitmap, cal);
-        ivPreview.setImageBitmap(overlayBitmap);
+        setDiagnosticOverlay(ScreenCapture.drawCalibrationOverlay(sourceBitmap, cal));
 
         int pieceCount = 0;
         StringBuilder pieceSummary = new StringBuilder();
@@ -253,11 +253,9 @@ public class TestActivity extends AppCompatActivity {
                 GameSolver.Move first = lastSolution.moves.get(0);
                 Piece piece = pieces[first.pieceIndex];
                 boardView.setPlannedMove(first);
-                if (overlayBitmap != null && !overlayBitmap.isRecycled()) overlayBitmap.recycle();
-                overlayBitmap = ScreenCapture.drawSolutionOverlay(sourceBitmap, cal,
+                setDiagnosticOverlay(ScreenCapture.drawSolutionOverlay(sourceBitmap, cal,
                         boardSnapshot.cells, first.pieceIndex, first.row, first.col,
-                        piece.shape, piece.rows, piece.cols);
-                ivPreview.setImageBitmap(overlayBitmap);
+                        piece.shape, piece.rows, piece.cols));
                 summaryReport = "ПЛАН НА ТЕКУЩУЮ ТРОЙКУ\n\n" + lastSolution
                         + "\nПервый ход подсвечен зелёным. Физическое выполнение доступно только "
                         + "из плавающей панели поверх игры — так исключается жест в чужом окне.";
@@ -285,6 +283,16 @@ public class TestActivity extends AppCompatActivity {
         }
     }
 
+    private void setDiagnosticOverlay(Bitmap fullOverlay) {
+        if (previewBitmap != null && !previewBitmap.isRecycled()) previewBitmap.recycle();
+        if (overlayBitmap != null && overlayBitmap != fullOverlay && !overlayBitmap.isRecycled()) {
+            overlayBitmap.recycle();
+        }
+        overlayBitmap = fullOverlay;
+        previewBitmap = ScreenCapture.cropDiagnosticRegion(fullOverlay, cal);
+        ivPreview.setImageBitmap(previewBitmap != null ? previewBitmap : overlayBitmap);
+    }
+
     private void showLargePreview() {
         if (overlayBitmap == null || overlayBitmap.isRecycled()) return;
         ImageView image = new ImageView(this);
@@ -302,6 +310,10 @@ public class TestActivity extends AppCompatActivity {
     }
 
     private void recycleSourceBitmaps() {
+        if (previewBitmap != null && previewBitmap != overlayBitmap && !previewBitmap.isRecycled()) {
+            previewBitmap.recycle();
+        }
+        previewBitmap = null;
         if (overlayBitmap != null && !overlayBitmap.isRecycled()) overlayBitmap.recycle();
         overlayBitmap = null;
         if (sourceBitmap != null && !sourceBitmap.isRecycled()) sourceBitmap.recycle();

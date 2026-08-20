@@ -111,11 +111,23 @@
                 <ImageView
                     android:id="@+id/ivTestPreview"
                     android:layout_width="match_parent"
-                    android:layout_height="230dp"
+                    android:layout_height="300dp"
                     android:adjustViewBounds="false"
                     android:background="#FF03050A"
-                    android:contentDescription="Снимок с наложенной сеткой"
+                    android:contentDescription="Увеличенный фрагмент поля и фигур"
                     android:scaleType="fitCenter" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|end"
+                    android:layout_margin="8dp"
+                    android:background="@drawable/bg_pill"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="4dp"
+                    android:text="Поле + фигуры · нажмите для полного кадра"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="9sp" />
             </com.google.android.material.card.MaterialCardView>
 
             <com.google.android.material.card.MaterialCardView
@@ -139,7 +151,7 @@
                     <com.bbbot.autoplayer.view.AnalysisBoardView
                         android:id="@+id/analysisBoardView"
                         android:layout_width="match_parent"
-                        android:layout_height="340dp"
+                        android:layout_height="380dp"
                         android:layout_marginTop="4dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

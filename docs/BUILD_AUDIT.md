@@ -18,7 +18,11 @@ Kotlin `1.8.10` BOM aligns all runtime components. Legacy `kotlin-stdlib-jdk7` a
 
 ### Deprecated Android calls
 
-The gallery flows use Activity Result APIs. Legacy `startActivityForResult` / `onActivityResult`, `WindowManager.getDefaultDisplay`, `TYPE_PHONE`, and the old vibrator overload have been removed. A Gradle pre-build task rejects these patterns if they are reintroduced.
+The gallery flows use Activity Result APIs. Legacy `startActivityForResult` / `onActivityResult`, `WindowManager.getDefaultDisplay`, `TYPE_PHONE`, and the old vibrator overload have been removed. Android 12+ obtains vibration through `VibratorManager`. A Gradle pre-build task rejects these patterns if they are reintroduced.
+
+### Floating overlay startup
+
+The service now verifies overlay permission before inflation, clamps persisted coordinates before `addView`, records the exact startup error, confirms `View.isAttachedToWindow()`, and only opens Block Blast after the main activity receives that confirmation. A failed overlay presents a retry/settings dialog instead of silently disappearing.
 
 ## Verification layers
 

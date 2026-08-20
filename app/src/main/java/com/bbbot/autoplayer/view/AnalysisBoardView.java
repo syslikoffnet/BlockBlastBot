@@ -67,8 +67,8 @@ public class AnalysisBoardView extends View {
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int width = MeasureSpec.getSize(widthMeasureSpec);
-        int desired = Math.round(width * 1.24f);
-        int height = resolveSize(desired, heightMeasureSpec);
+        int desiredHeight = width + Math.round(dp(104));
+        int height = resolveSize(desiredHeight, heightMeasureSpec);
         setMeasuredDimension(resolveSize(width, widthMeasureSpec), height);
     }
 
@@ -76,10 +76,13 @@ public class AnalysisBoardView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         float width = getWidth();
+        float height = getHeight();
         float horizontalPadding = dp(14);
-        float boardSide = Math.min(width - horizontalPadding * 2f, getHeight() * 0.72f);
-        float left = (width - boardSide) * 0.5f;
         float top = dp(10);
+        float trayHeight = Math.max(dp(92), height * 0.25f);
+        float boardHeightBudget = Math.max(dp(120), height - top - trayHeight - dp(10));
+        float boardSide = Math.min(width - horizontalPadding * 2f, boardHeightBudget);
+        float left = (width - boardSide) * 0.5f;
         float pitch = boardSide / 8f;
         float gap = Math.max(1.5f, pitch * 0.045f);
         float radius = Math.max(3f, pitch * 0.10f);
@@ -107,17 +110,33 @@ public class AnalysisBoardView extends View {
             }
         }
 
-        float trayTop = top + boardSide + dp(22);
-        textPaint.setTextSize(dp(10));
+        float trayTop = top + boardSide + dp(10);
+        float slotGap = dp(5);
+        float slotWidth = width / 3f - slotGap * 2f;
+        float slotBottom = Math.min(height - dp(5), trayTop + trayHeight - dp(5));
+        textPaint.setTextSize(dp(8.5f));
         for (int index = 0; index < 3; index++) {
             float slotCenter = width * (index * 2f + 1f) / 6f;
+            float slotLeft = slotCenter - slotWidth * 0.5f;
+            float slotRight = slotCenter + slotWidth * 0.5f;
+            paint.setColor(0x3218243A);
+            canvas.drawRoundRect(new RectF(slotLeft, trayTop, slotRight, slotBottom),
+                    dp(8), dp(8), paint);
+
             Piece piece = pieces == null ? null : pieces[index];
-            drawPiece(canvas, piece, slotCenter, trayTop + dp(28), pitch * 0.46f);
             textPaint.setColor(piece != null && piece.exists ? mutedColor : color(R.color.status_warn));
             String label = piece != null && piece.exists
-                    ? "P" + (index + 1) + " · " + Math.round(piece.confidence * 100f) + "%"
+                    ? "P" + (index + 1) + " · " + piece.rows + "×" + piece.cols
+                    + " · " + Math.round(piece.confidence * 100f) + "%"
                     : "P" + (index + 1) + " · пусто";
-            canvas.drawText(label, slotCenter, trayTop + dp(68), textPaint);
+            canvas.drawText(label, slotCenter, trayTop + dp(13), textPaint);
+
+            float pieceAreaTop = trayTop + dp(19);
+            float pieceAreaHeight = Math.max(dp(36), slotBottom - pieceAreaTop - dp(4));
+            float fittedPitch = fittedPiecePitch(piece, pitch * 0.46f,
+                    slotWidth - dp(12), pieceAreaHeight);
+            drawPiece(canvas, piece, slotCenter,
+                    pieceAreaTop + pieceAreaHeight * 0.5f, fittedPitch);
         }
     }
 
@@ -131,6 +150,16 @@ public class AnalysisBoardView extends View {
         int col = boardCol - move.col;
         return row >= 0 && row < piece.rows && col >= 0 && col < piece.cols
                 && piece.shape[row][col] == 1;
+    }
+
+    private float fittedPiecePitch(Piece piece, float preferredPitch,
+                                   float availableWidth, float availableHeight) {
+        if (piece == null || !piece.exists || piece.rows <= 0 || piece.cols <= 0) {
+            return Math.min(preferredPitch, Math.min(availableWidth, availableHeight) * 0.35f);
+        }
+        float byWidth = availableWidth / Math.max(1, piece.cols);
+        float byHeight = availableHeight / Math.max(1, piece.rows);
+        return Math.max(dp(5), Math.min(preferredPitch, Math.min(byWidth, byHeight)));
     }
 
     private void drawPiece(Canvas canvas, Piece piece, float centerX, float centerY, float pitch) {

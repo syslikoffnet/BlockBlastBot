@@ -31,6 +31,29 @@ public class ScreenCapture {
         return null;
     }
 
+    /**
+     * Crops the tall phone screenshot to the calibrated board and complete tray.
+     * The full overlay is still kept separately for zoom-on-tap diagnostics.
+     */
+    public static Bitmap cropDiagnosticRegion(Bitmap source, CalibrationData cal) {
+        if (source == null || source.isRecycled()) return null;
+        BoardGeometry geometry = cal.toBoardGeometry();
+        int margin = Math.max(8, Math.round(geometry.averageCellSize() * 0.30f));
+        int left = Math.max(0, (int) Math.floor(geometry.minX()) - margin);
+        int right = Math.min(source.getWidth(), (int) Math.ceil(geometry.maxX()) + margin);
+        int top = Math.max(0, (int) Math.floor(geometry.minY()) - margin);
+        int trayBottom = cal.piecesY + Math.max(cal.pieceAreaH / 2,
+                Math.round(cal.pieceCellSize * 2.8f));
+        int bottom = Math.min(source.getHeight(), Math.max(
+                (int) Math.ceil(geometry.maxY()) + margin, trayBottom + margin));
+        if (right <= left || bottom <= top
+                || (left == 0 && top == 0 && right == source.getWidth()
+                && bottom == source.getHeight())) {
+            return source.copy(Bitmap.Config.ARGB_8888, false);
+        }
+        return Bitmap.createBitmap(source, left, top, right - left, bottom - top);
+    }
+
     public static Bitmap drawCalibrationOverlay(Bitmap source, CalibrationData cal) {
         Bitmap overlay = source.copy(Bitmap.Config.ARGB_8888, true);
         Canvas canvas = new Canvas(overlay);

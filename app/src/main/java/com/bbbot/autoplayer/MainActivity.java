@@ -71,6 +71,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean overlayAllowed;
     private boolean accessibilityEnabled;
     private boolean gameInstalled;
+    private int overlayStartGeneration;
+    private Runnable pendingOverlayReadyAction;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -78,7 +80,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
         bindViews();
         bindActions();
-        appendLog("[APP] BB Bot 3.1 · безопасный режим");
+        appendLog("[APP] BB Bot 3.2 · безопасный режим");
         appendLog("[INFO] Поддерживаемый профиль: Block Blast Classic 8×8");
         checkRootAsync();
     }
@@ -162,7 +164,8 @@ public class MainActivity extends AppCompatActivity {
         overlayAllowed = GameIntegration.canDrawOverlay(this);
         accessibilityEnabled = isAccessibilityEnabled();
         gameInstalled = GameIntegration.isInstalled(this);
-        boolean serviceRunning = FloatingService.getInstance() != null;
+        FloatingService runningService = FloatingService.getInstance();
+        boolean serviceRunning = runningService != null && runningService.isOverlayAttached();
 
         setStatusLine(tvRootStatus, rootChecked, rootAvailable,
                 "Root *", rootChecked ? "не найден" : "проверка…");
@@ -272,7 +275,8 @@ public class MainActivity extends AppCompatActivity {
             showCalibrationChoices();
             return;
         }
-        if (FloatingService.getInstance() != null) openGame();
+        FloatingService service = FloatingService.getInstance();
+        if (service != null && service.isOverlayAttached()) openGame();
         else startBotPanel();
     }
 
@@ -326,9 +330,10 @@ public class MainActivity extends AppCompatActivity {
                             requestOverlayPermission();
                             return;
                         }
-                        ensureFloatingService();
-                        openGame();
-                        toast("Откройте Classic, разверните панель и нажмите «Калибровка»");
+                        startFloatingServiceAndWait(() -> {
+                            openGame();
+                            toast("Откройте Classic, разверните панель и нажмите «Калибровка»");
+                        });
                     } else {
                         showCalibrationInstructions();
                     }
@@ -357,20 +362,76 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         requestNotificationPermissionIfNeeded();
-        ensureFloatingService();
-        appendLog("[SERVICE] Плавающая панель запущена");
-        mainHandler.postDelayed(this::openGame, 350);
-        refreshReadiness();
+        startFloatingServiceAndWait(this::openGame);
     }
 
-    private void ensureFloatingService() {
-        if (FloatingService.getInstance() != null) return;
-        Intent service = new Intent(this, FloatingService.class);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service);
-        else startService(service);
+    private void startFloatingServiceAndWait(Runnable onReady) {
+        pendingOverlayReadyAction = onReady;
+        FloatingService existing = FloatingService.getInstance();
+        if (existing != null && existing.isOverlayAttached()) {
+            appendLog("[SERVICE] Плавающая панель уже отображается");
+            pendingOverlayReadyAction = null;
+            if (onReady != null) onReady.run();
+            refreshReadiness();
+            return;
+        }
+
+        overlayStartGeneration++;
+        int generation = overlayStartGeneration;
+        FloatingService.clearLastOverlayError(this);
+        btnStart.setEnabled(false);
+        tvStatus.setText("Запускаем плавающую панель…");
+        tvReadinessDetail.setText("Проверяем, что Android действительно добавил окно поверх игры.");
+        try {
+            if (existing != null) stopService(new Intent(this, FloatingService.class));
+            Intent serviceIntent = new Intent(this, FloatingService.class);
+            startForegroundService(serviceIntent);
+            waitForFloatingOverlay(generation, 0, onReady);
+        } catch (Exception error) {
+            showOverlayStartError("Не удалось запустить foreground service: " + error.getMessage());
+        }
+    }
+
+    private void waitForFloatingOverlay(int generation, int attempt, Runnable onReady) {
+        if (generation != overlayStartGeneration || isFinishing()) return;
+        FloatingService service = FloatingService.getInstance();
+        if (service != null && service.isOverlayAttached()) {
+            appendLog("[SERVICE] Плавающее окно подтверждено Android");
+            pendingOverlayReadyAction = null;
+            refreshReadiness();
+            if (onReady != null) onReady.run();
+            return;
+        }
+        String error = FloatingService.getLastOverlayError(this);
+        if (!TextUtils.isEmpty(error)) {
+            showOverlayStartError(error);
+            return;
+        }
+        if (attempt >= 50) {
+            showOverlayStartError("Android не подтвердил создание окна за 5 секунд. "
+                    + "Проверьте разрешение «Поверх других приложений» и ограничения фоновой работы.");
+            return;
+        }
+        mainHandler.postDelayed(() -> waitForFloatingOverlay(
+                generation, attempt + 1, onReady), 100);
+    }
+
+    private void showOverlayStartError(String message) {
+        appendLog("[OVERLAY] " + message);
+        refreshReadiness();
+        new AlertDialog.Builder(this)
+                .setTitle("Плавающая панель не запущена")
+                .setMessage(message)
+                .setPositiveButton("Разрешение overlay", (dialog, which) -> requestOverlayPermission())
+                .setNeutralButton("Повторить", (dialog, which) ->
+                        startFloatingServiceAndWait(pendingOverlayReadyAction))
+                .setNegativeButton("Закрыть", null)
+                .show();
     }
 
     private void stopBotPanel() {
+        overlayStartGeneration++;
+        pendingOverlayReadyAction = null;
         stopService(new Intent(this, FloatingService.class));
         appendLog("[SERVICE] Панель и автоигра остановлены");
         mainHandler.postDelayed(this::refreshReadiness, 150);

@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -23,6 +24,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.core.app.NotificationCompat;
 
@@ -46,6 +48,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private static final String CHANNEL = "bbbot_control";
     private static final int NOTIFICATION_ID = 1001;
     private static final String OVERLAY_PREFS = "bbbot_overlay";
+    private static final String KEY_LAST_OVERLAY_ERROR = "last_overlay_error";
 
     private WindowManager windowManager;
     private WindowManager.LayoutParams overlayParams;
@@ -69,11 +72,26 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private CalibrationData calibration;
     private final StringBuilder miniLog = new StringBuilder();
     private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile boolean overlayAttached;
 
     private static FloatingService instance;
 
     public static FloatingService getInstance() { return instance; }
     public BotEngine getEngine() { return engine; }
+
+    public boolean isOverlayAttached() {
+        return overlayAttached && rootView != null && rootView.isAttachedToWindow();
+    }
+
+    public static String getLastOverlayError(Context context) {
+        return context.getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_LAST_OVERLAY_ERROR, "");
+    }
+
+    public static void clearLastOverlayError(Context context) {
+        context.getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE)
+                .edit().remove(KEY_LAST_OVERLAY_ERROR).apply();
+    }
 
     public void toggleAutomationFromShortcut() {
         main.post(() -> {
@@ -91,7 +109,8 @@ public class FloatingService extends Service implements BotEngine.Listener {
 
     public void reloadCalibrationFromStorage() {
         main.post(() -> {
-            if (engine != null && engine.isRunning() && !engine.isPaused()) engine.togglePause();
+            if (engine == null) return;
+            if (engine.isRunning() && !engine.isPaused()) engine.togglePause();
             CalibrationData updated = new CalibrationData();
             if (updated.load(this)) {
                 calibration = updated;
@@ -108,8 +127,15 @@ public class FloatingService extends Service implements BotEngine.Listener {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        overlayAttached = false;
+        clearLastOverlayError(this);
         createChannel();
-        startForeground(NOTIFICATION_ID, buildNotification("Панель готова"));
+        startForeground(NOTIFICATION_ID, buildNotification("Запуск плавающей панели…"));
+
+        if (!GameIntegration.canDrawOverlay(this)) {
+            failOverlayStartup("Android не выдал разрешение «Поверх других приложений»", null);
+            return;
+        }
 
         calibration = new CalibrationData();
         calibration.load(this);
@@ -117,12 +143,24 @@ public class FloatingService extends Service implements BotEngine.Listener {
         try {
             setupFloatingWindow();
         } catch (Exception error) {
-            Log.e(TAG, "Cannot create overlay", error);
-            stopSelf();
+            failOverlayStartup("Не удалось добавить плавающее окно: " + error.getMessage(), error);
             return;
         }
         new Thread(RootShell::init, "OverlayRootInit").start();
         addMiniLog("Classic 8×8 · безопасная проверка включена");
+        updateNotification("Плавающая панель отображается");
+    }
+
+    private void failOverlayStartup(String message, Throwable error) {
+        overlayAttached = false;
+        getSharedPreferences(OVERLAY_PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_LAST_OVERLAY_ERROR, message)
+                .apply();
+        if (error == null) Log.e(TAG, message);
+        else Log.e(TAG, message, error);
+        updateNotification("Ошибка панели: " + message);
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        stopSelf();
     }
 
     @Override
@@ -141,7 +179,9 @@ public class FloatingService extends Service implements BotEngine.Listener {
 
     private void setupFloatingWindow() {
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (windowManager == null) throw new IllegalStateException("WindowManager недоступен");
         rootView = LayoutInflater.from(this).inflate(R.layout.layout_floating, null);
+        if (rootView == null) throw new IllegalStateException("Разметка панели не загружена");
         overlayParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -149,10 +189,19 @@ public class FloatingService extends Service implements BotEngine.Listener {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         overlayParams.gravity = Gravity.TOP | Gravity.START;
+        overlayParams.setTitle("BB Bot controls");
         SharedPreferences prefs = getSharedPreferences(OVERLAY_PREFS, MODE_PRIVATE);
         overlayParams.x = prefs.getInt("x", dp(10));
         overlayParams.y = prefs.getInt("y", dp(240));
+        overlayParams.alpha = 1f;
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int margin = dp(8);
+        overlayParams.x = Math.max(margin, Math.min(
+                Math.max(margin, metrics.widthPixels - dp(70)), overlayParams.x));
+        overlayParams.y = Math.max(margin, Math.min(
+                Math.max(margin, metrics.heightPixels - dp(70)), overlayParams.y));
         windowManager.addView(rootView, overlayParams);
+        overlayAttached = true;
 
         collapsed = rootView.findViewById(R.id.viewCollapsed);
         expanded = rootView.findViewById(R.id.viewExpanded);
@@ -583,6 +632,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
 
     @Override
     public void onDestroy() {
+        overlayAttached = false;
         if (engine != null && engine.isRunning()) engine.stop();
         if (rootView != null && windowManager != null) {
             try {
