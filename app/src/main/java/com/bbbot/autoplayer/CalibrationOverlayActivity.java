@@ -16,6 +16,7 @@ import android.os.VibratorManager;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -105,6 +106,9 @@ public class CalibrationOverlayActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Marker placement is precise and starts with a countdown; the screen
+        // must not time out mid-flow on any Android version.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(R.layout.activity_calibration_overlay);
         bindViews();
         cal.load(this);

@@ -14,6 +14,9 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.ContextThemeWrapper;
@@ -23,6 +26,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.animation.OvershootInterpolator;
 import android.widget.Button;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -60,7 +64,9 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private static final int GAME_REGION_CLEARANCE_DP = 12;
     private static final int[] PANEL_WIDTH_DP = {210, 240, 286, 326};
     private static final int[] BUBBLE_SIZE_DP = {48, 54, 62, 70};
-    private static final int[] QUICK_BUTTON_SIZE_DP = {34, 38, 42, 46};
+    // Touch targets stay ≥40dp at every panel size (accessibility guideline
+    // is 48dp; the compact levels trade a little size for screen coverage).
+    private static final int[] QUICK_BUTTON_SIZE_DP = {40, 44, 46, 50};
     private static final int[] QUICK_HANDLE_WIDTH_DP = {24, 26, 28, 30};
     private static final String[] PANEL_SIZE_LABELS = {
             "Мини · 70%", "Компакт · 85%", "Обычный · 100%", "Крупный · 115%"
@@ -96,6 +102,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     private MaterialButton btnQuickScan;
     private MaterialButton btnQuickCalibrate;
     private MaterialButton btnQuickMenu;
+    private Vibrator vibrator;
 
     private BotEngine engine;
     private CalibrationData calibration;
@@ -159,6 +166,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
         super.onCreate();
         instance = this;
         overlayAttached = false;
+        vibrator = resolveVibrator();
         clearLastOverlayError(this);
         createChannel();
         startForeground(NOTIFICATION_ID, buildNotification("Запуск плавающей панели…"));
@@ -283,8 +291,12 @@ public class FloatingService extends Service implements BotEngine.Listener {
         setupDrag(collapsed, this::expand);
         setupDrag(quickDragHandle, null);
         setupDrag(dragHandle, null);
-        btnPlay.setOnClickListener(view -> startAutomation());
+        btnPlay.setOnClickListener(view -> {
+            hapticTick();
+            startAutomation();
+        });
         btnPause.setOnClickListener(view -> {
+            hapticTick();
             if (engine.isRunning() && !engine.isPaused()) engine.togglePause();
             else addMiniLog("Автоигра уже на паузе");
         });
@@ -300,6 +312,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
         btnQuickMenu.setOnClickListener(view -> expand());
         rootView.findViewById(R.id.btnFloatClose).setOnClickListener(view -> collapse());
         rootView.findViewById(R.id.btnFloatStop).setOnClickListener(view -> {
+            hapticTick();
             if (engine.isRunning()) engine.stop();
             stopSelf();
         });
@@ -309,6 +322,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void toggleAutomation() {
+        hapticTick();
         if (engine == null) return;
         if (!engine.isRunning() || engine.isPaused()) {
             startAutomation();
@@ -365,6 +379,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void runSingleScan() {
+        hapticTick();
         if (engine.isRunning() && !engine.isPaused()) {
             addMiniLog("Сканирование уже выполняется автоматически");
             showCompactToast("Автосканирование уже работает");
@@ -413,6 +428,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
 
     /** Fast in-game calibration, accepted only when the resulting board and all slots validate. */
     private void doQuickCalibration() {
+        hapticTick();
         if (engine.isRunning() && !engine.isPaused()) {
             addMiniLog("Поставьте автоигру на паузу перед калибровкой");
             showCompactToast("Сначала поставьте автоигру на паузу");
@@ -558,6 +574,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void expand() {
+        hapticTick();
         // Opening any full menu while a move loop is active is an atomic
         // pause-and-open operation, including the detached quick-menu button.
         if (engine != null && engine.isRunning() && !engine.isPaused()) {
@@ -569,7 +586,19 @@ public class FloatingService extends Service implements BotEngine.Listener {
         overlayParams.height = WindowManager.LayoutParams.WRAP_CONTENT;
         collapsed.setVisibility(View.GONE);
         quickDock.setVisibility(View.GONE);
+        boolean opening = expanded.getVisibility() != View.VISIBLE;
         expanded.setVisibility(View.VISIBLE);
+        if (opening) {
+            // Short settle-in so the panel feels attached to the tap instead
+            // of popping; scale is render-only and never affects clamping.
+            expanded.setAlpha(0f);
+            expanded.setScaleX(0.94f);
+            expanded.setScaleY(0.94f);
+            expanded.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(150)
+                    .setInterpolator(new OvershootInterpolator(1.06f))
+                    .start();
+        }
         rootView.requestLayout();
         safeUpdateLayout();
         expanded.post(() -> {
@@ -579,10 +608,12 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void collapse() {
+        hapticTick();
         collapseToSafeController(false);
     }
 
     private void changePanelSize(int delta) {
+        hapticTick();
         int next = Math.max(0, Math.min(PANEL_WIDTH_DP.length - 1, panelSizeLevel + delta));
         if (next == panelSizeLevel) return;
         panelSizeLevel = next;
@@ -607,6 +638,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void toggleQuickDock() {
+        hapticTick();
         quickDockEnabled = !quickDockEnabled;
         getSharedPreferences(OVERLAY_PREFS, MODE_PRIVATE).edit()
                 .putBoolean(KEY_QUICK_DOCK_ENABLED, quickDockEnabled)
@@ -618,6 +650,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
     }
 
     private void stopAutomationOnly() {
+        hapticTick();
         if (engine == null || !engine.isRunning()) {
             addMiniLog("Автоигра уже остановлена");
             showCompactToast("Автоигра уже остановлена");
@@ -699,8 +732,16 @@ public class FloatingService extends Service implements BotEngine.Listener {
                 || expanded == null || overlayParams == null) return;
         applyPanelSize();
         expanded.setVisibility(View.GONE);
+        View appearing = quickDockEnabled ? quickDock : collapsed;
+        boolean opening = appearing.getVisibility() != View.VISIBLE;
         collapsed.setVisibility(quickDockEnabled ? View.GONE : View.VISIBLE);
         quickDock.setVisibility(quickDockEnabled ? View.VISIBLE : View.GONE);
+        if (opening) {
+            // Fade the compact controller in only on a real state change;
+            // repeated collapses (e.g. before every capture) stay flicker-free.
+            appearing.setAlpha(0f);
+            appearing.animate().alpha(1f).setDuration(120).start();
+        }
         overlayParams.width = compactControllerWidth();
         overlayParams.height = compactControllerHeight();
         rootView.requestLayout();
@@ -999,7 +1040,7 @@ public class FloatingService extends Service implements BotEngine.Listener {
         return new NotificationCompat.Builder(this, CHANNEL)
                 .setContentTitle("BB Bot · Classic 8×8")
                 .setContentText(state)
-                .setSmallIcon(android.R.drawable.ic_menu_manage)
+                .setSmallIcon(R.drawable.ic_grid_bot)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -1020,6 +1061,30 @@ public class FloatingService extends Service implements BotEngine.Listener {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /** Light tick for every explicit panel action (same language as calibration). */
+    private void hapticTick() {
+        if (vibrator == null) return;
+        try {
+            vibrator.vibrate(VibrationEffect.createOneShot(15,
+                    VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Exception ignored) {
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private Vibrator resolveVibrator() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager manager =
+                        (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                return manager == null ? null : manager.getDefaultVibrator();
+            }
+            return (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        } catch (Exception error) {
+            return null;
+        }
     }
 
     @Override

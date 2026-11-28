@@ -41,7 +41,7 @@
             android:layout_marginBottom="3dp"
             android:text="0"
             android:textColor="@color/text_secondary"
-            android:textSize="9sp"
+            android:textSize="10sp"
             android:textStyle="bold" />
     </FrameLayout>
 
@@ -176,9 +176,9 @@
                     android:id="@+id/tvFloatSubtitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Тяните заголовок для перемещения"
-                    android:textColor="@color/text_muted"
-                    android:textSize="7sp" />
+                android:text="Тяните заголовок для перемещения"
+                android:textColor="@color/text_muted"
+                android:textSize="9sp" />
             </LinearLayout>
 
             <TextView
@@ -193,7 +193,7 @@
         <LinearLayout
             android:id="@+id/rowFloatSize"
             android:layout_width="match_parent"
-            android:layout_height="36dp"
+            android:layout_height="40dp"
             android:layout_marginTop="6dp"
             android:background="@drawable/bg_input"
             android:gravity="center_vertical"
@@ -203,11 +203,11 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnFloatSmaller"
                 style="@style/Widget.BBBot.Button.Quick"
-                android:layout_width="34dp"
-                android:layout_height="30dp"
+                android:layout_width="40dp"
+                android:layout_height="36dp"
                 android:contentDescription="Уменьшить панель"
                 android:text="−"
-                android:textSize="18sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tvFloatSize"
@@ -217,14 +217,14 @@
                 android:gravity="center"
                 android:text="Компакт · 85%"
                 android:textColor="@color/text_secondary"
-                android:textSize="9sp"
+                android:textSize="10sp"
                 android:textStyle="bold" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnFloatLarger"
                 style="@style/Widget.BBBot.Button.Quick"
-                android:layout_width="34dp"
-                android:layout_height="30dp"
+                android:layout_width="40dp"
+                android:layout_height="36dp"
                 android:contentDescription="Увеличить панель"
                 android:text="+"
                 android:textSize="16sp" />
@@ -253,7 +253,7 @@
                     android:maxLines="2"
                     android:text="Готов к сканированию"
                     android:textColor="@color/status_idle"
-                    android:textSize="11sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -263,7 +263,7 @@
                     android:background="@drawable/bg_pill"
                     android:text="—%"
                     android:textColor="@color/text_secondary"
-                    android:textSize="9sp"
+                    android:textSize="10sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -285,7 +285,7 @@
                 android:layout_marginTop="5dp"
                 android:text="0 ходов · 0 линий"
                 android:textColor="@color/text_secondary"
-                android:textSize="9sp" />
+                android:textSize="10sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -369,7 +369,7 @@
             android:padding="6dp"
             android:text="Панель не выполняет жесты вне официального Block Blast."
             android:textColor="@color/text_log"
-            android:textSize="8sp" />
+            android:textSize="9sp" />
 
         <LinearLayout
             android:layout_width="match_parent"

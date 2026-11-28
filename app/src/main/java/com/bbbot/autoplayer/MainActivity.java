@@ -168,15 +168,20 @@ public class MainActivity extends AppCompatActivity {
         boolean serviceRunning = runningService != null && runningService.isOverlayAttached();
 
         setStatusLine(tvRootStatus, rootChecked, rootAvailable,
-                "Root *", rootChecked ? "не найден" : "проверка…");
+                "Root *", rootChecked ? "не найден" : "проверка…",
+                getColorCompat(R.color.status_error));
         setStatusLine(tvOverlayStatus, true, overlayAllowed,
-                "Окно поверх игры *", "нет разрешения");
+                "Окно поверх игры *", "нет разрешения",
+                getColorCompat(R.color.status_error));
         setStatusLine(tvAccessStatus, true, accessibilityEnabled,
-                "Accessibility", "не включено · root fallback доступен");
+                "Accessibility", "не включено · root fallback доступен",
+                getColorCompat(R.color.status_warn));
         setStatusLine(tvGameStatus, true, gameInstalled,
-                "Block Blast", "официальное приложение не найдено");
+                "Block Blast", "официальное приложение не найдено",
+                getColorCompat(R.color.status_error));
         setStatusLine(tvCalibStatus, true, calibrated,
-                "Калибровка Classic 8×8 *", "не выполнена");
+                "Калибровка Classic 8×8 *", "не выполнена",
+                getColorCompat(R.color.status_error));
 
         if (calibrated) {
             float cell = cal.toBoardGeometry().averageCellSize();
@@ -226,7 +231,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setStatusLine(TextView view, boolean checked, boolean ok,
-                               String title, String failure) {
+                               String title, String failure, int failColor) {
         if (!checked) {
             view.setText("○ " + title + " — проверка…");
             view.setTextColor(getColorCompat(R.color.status_idle));
@@ -234,8 +239,9 @@ public class MainActivity extends AppCompatActivity {
             view.setText("● " + title + " — готово");
             view.setTextColor(getColorCompat(R.color.status_ok));
         } else {
+            // Required failures read as errors; optional items stay warnings.
             view.setText("● " + title + " — " + failure);
-            view.setTextColor(getColorCompat(R.color.status_warn));
+            view.setTextColor(failColor);
         }
     }
 
