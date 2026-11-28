@@ -29,7 +29,7 @@ jobs:
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: BlockBlastBot-debug-r${{ github.run_number }}
           path: app/build/outputs/apk/debug/*.apk
@@ -41,7 +41,7 @@ jobs:
 
       - name: Upload unit test report
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: test-reports-r${{ github.run_number }}
           path: app/build/reports/tests/
