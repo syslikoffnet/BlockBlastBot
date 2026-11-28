@@ -17,6 +17,13 @@ public class BoardState {
         return new BoardState(cells);
     }
 
+    /** Copies another board's cells into this instance without allocating. */
+    public void copyFrom(BoardState other) {
+        for (int r = 0; r < SIZE; r++) {
+            System.arraycopy(other.cells[r], 0, cells[r], 0, SIZE);
+        }
+    }
+
     // ====================================================
     //  Подсчёт клеток
     // ====================================================

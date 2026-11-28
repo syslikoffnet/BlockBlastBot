@@ -46,7 +46,14 @@ public class BotEngine {
     private volatile boolean paused = true;
     private int moveCount;
     private int totalLines;
-    private int loopDelay = 900;
+    /**
+     * Pause between verified cycles. Verification already proved the previous
+     * move landed and the board settled, so 900 ms (previously) mostly waited
+     * on nothing; 500 ms keeps a safety margin for the tray refill animation
+     * without visibly slowing the bot. Fail-safes (uncertain-frame counter,
+     * safe stop) reject any frame captured too early.
+     */
+    private int loopDelay = 500;
     private int maxCaptureFails = 5;
 
     public BotEngine(CalibrationData cal, Listener listener) {

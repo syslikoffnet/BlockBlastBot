@@ -25,6 +25,16 @@ public class GameSolver {
     private static final double SCORE_RISK_MOBILITY  = 18.0;
     private static final double PENALTY_ROUGH_EDGE   = -7.0;
 
+    private static final int[][] NEIGHBOURS = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+
+    // Instance scratch buffers for the hot scoring path. solve() runs on a
+    // single worker thread (and on the test thread), never concurrently on
+    // one instance — same contract as the pre-existing solveLog state.
+    private final boolean[][] visitedScratch =
+            new boolean[BOARD_SIZE][BOARD_SIZE];
+    private final int[] queueRow = new int[BOARD_SIZE * BOARD_SIZE];
+    private final int[] queueCol = new int[BOARD_SIZE * BOARD_SIZE];
+
     // Largest standard threats documented for Classic: 3x3 and 1x5 in both orientations.
     private static final int[][][] RISK_SHAPES = {
             {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
@@ -85,8 +95,10 @@ public class GameSolver {
         double ranking;
 
         SearchState(BoardState b, List<Move> m, int l) {
+            // Takes ownership of the list; callers build it once for
+            // survivors only (no defensive second copy on the hot path).
             board = b;
-            moves = new ArrayList<>(m);
+            moves = m;
             linesCleared = l;
         }
     }
@@ -165,6 +177,9 @@ public class GameSolver {
                                             List<Integer> order) {
         List<SearchState> frontier = new ArrayList<>();
         frontier.add(new SearchState(board.copy(), new ArrayList<>(), 0));
+        // Score every placement into one reused board; allocate boards and
+        // move lists only for states that actually enter the beam.
+        BoardState scratch = new BoardState();
 
         for (int depth = 0; depth < order.size(); depth++) {
             int pieceIndex = order.get(depth);
@@ -176,12 +191,24 @@ public class GameSolver {
                 for (int row = 0; row <= BOARD_SIZE - piece.rows; row++) {
                     for (int col = 0; col <= BOARD_SIZE - piece.cols; col++) {
                         if (!state.board.canPlace(piece, row, col)) continue;
-                        BoardState nextBoard = state.board.copy();
-                        nextBoard.place(piece, row, col);
-                        int lines = nextBoard.clearLines();
+                        scratch.copyFrom(state.board);
+                        scratch.place(piece, row, col);
+                        int lines = scratch.clearLines();
                         int totalLines = state.linesCleared + lines;
 
-                        double quickScore = evaluateQuick(nextBoard, totalLines);
+                        double quickScore = evaluateQuick(scratch, totalLines);
+                        // Cheap but geometry-aware ordering; expensive
+                        // future-piece mobility is calculated only for the
+                        // surviving final layer.
+                        double ranking = quickScore + penaltyHoles(scratch)
+                                + connectivityBonus(scratch)
+                                + boardRoughnessPenalty(scratch);
+                        if (bestLayer.size() >= BEAM_WIDTH
+                                && ranking <= bestLayer.peek().ranking) {
+                            continue;
+                        }
+
+                        BoardState nextBoard = scratch.copy();
                         Move move = new Move(pieceIndex, row, col);
                         move.score = quickScore;
                         move.reason = lines > 0 ? "очищает " + lines : "сохраняет пространство";
@@ -189,14 +216,10 @@ public class GameSolver {
                         moves.add(move);
 
                         SearchState next = new SearchState(nextBoard, moves, totalLines);
-                        // Cheap but geometry-aware ordering; expensive future-piece
-                        // mobility is calculated only for the surviving final layer.
-                        next.ranking = quickScore + penaltyHoles(nextBoard)
-                                + connectivityBonus(nextBoard)
-                                + boardRoughnessPenalty(nextBoard);
+                        next.ranking = ranking;
                         if (bestLayer.size() < BEAM_WIDTH) {
                             bestLayer.add(next);
-                        } else if (next.ranking > bestLayer.peek().ranking) {
+                        } else {
                             bestLayer.poll();
                             bestLayer.add(next);
                         }
@@ -347,14 +370,13 @@ public class GameSolver {
      */
     private double penaltyHoles(BoardState board) {
         double penalty = 0;
-        int[][] dirs = {{-1,0},{1,0},{0,-1},{0,1}};
 
         for (int r = 0; r < BOARD_SIZE; r++) {
             for (int c = 0; c < BOARD_SIZE; c++) {
                 if (board.cells[r][c] != 0) continue;
 
                 int walls = 0;
-                for (int[] d : dirs) {
+                for (int[] d : NEIGHBOURS) {
                     int nr = r + d[0], nc = c + d[1];
                     if (nr < 0 || nr >= BOARD_SIZE
                             || nc < 0 || nc >= BOARD_SIZE
@@ -374,21 +396,23 @@ public class GameSolver {
      * Бонус за связность пустого пространства
      */
     private double connectivityBonus(BoardState board) {
-        boolean[][] visited = new boolean[BOARD_SIZE][BOARD_SIZE];
-        List<Integer> regionSizes = new ArrayList<>();
+        for (int r = 0; r < BOARD_SIZE; r++) {
+            Arrays.fill(visitedScratch[r], false);
+        }
+        int maxRegion = 0;
+        int numRegions = 0;
 
         for (int r = 0; r < BOARD_SIZE; r++) {
             for (int c = 0; c < BOARD_SIZE; c++) {
-                if (board.cells[r][c] == 0 && !visited[r][c]) {
-                    regionSizes.add(bfsSize(board, visited, r, c));
+                if (board.cells[r][c] == 0 && !visitedScratch[r][c]) {
+                    int size = bfsSize(board, visitedScratch, r, c);
+                    numRegions++;
+                    if (size > maxRegion) maxRegion = size;
                 }
             }
         }
 
-        if (regionSizes.isEmpty()) return 0;
-
-        int maxRegion = Collections.max(regionSizes);
-        int numRegions = regionSizes.size();
+        if (numRegions == 0) return 0;
 
         return maxRegion * 4.0 + (numRegions - 1) * PENALTY_FRAGMENTATION;
     }
@@ -443,18 +467,18 @@ public class GameSolver {
         return transitions * PENALTY_ROUGH_EDGE;
     }
 
-    // BFS на массивах (быстрее LinkedList)
+    // BFS на массивах (быстрее LinkedList); queues come from instance
+    // scratch so the hot scoring path performs no allocation.
     private int bfsSize(BoardState board, boolean[][] visited, int sr, int sc) {
-        int[] qr = new int[BOARD_SIZE * BOARD_SIZE];
-        int[] qc = new int[BOARD_SIZE * BOARD_SIZE];
+        int[] qr = queueRow;
+        int[] qc = queueCol;
         int head = 0, tail = 0;
         qr[tail] = sr; qc[tail] = sc; tail++;
         visited[sr][sc] = true;
-        int[][] dirs = {{-1,0},{1,0},{0,-1},{0,1}};
 
         while (head < tail) {
             int r = qr[head], c = qc[head]; head++;
-            for (int[] d : dirs) {
+            for (int[] d : NEIGHBOURS) {
                 int nr = r + d[0], nc = c + d[1];
                 if (nr >= 0 && nr < BOARD_SIZE
                         && nc >= 0 && nc < BOARD_SIZE

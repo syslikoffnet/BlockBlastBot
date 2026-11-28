@@ -13,6 +13,13 @@ import java.util.List;
  * points with the local slot background. This makes colour, brightness and a
  * large class of textures irrelevant. All thresholds are estimated from the
  * current screenshot.</p>
+ *
+ * <p>Piece search is two-stage: a broad pitch/offset sweep evaluates every
+ * lattice once (signals are shared by all window sizes), then a local
+ * refinement re-scores a small neighbourhood of the best hypothesis. The
+ * score rewards explaining the whole slot: strong lattice points left outside
+ * the chosen window and pitch deviation from the calibrated expectation are
+ * penalised, so a shorter window inside a longer piece never wins.</p>
  */
 public final class VisionCore {
     private VisionCore() {}
@@ -20,6 +27,28 @@ public final class VisionCore {
     public static final int BOARD_SIZE = 8;
     private static final int MAX_PIECE_SIDE = 5;
     private static final int MAX_PIECE_BLOCKS = 15;
+
+    /**
+     * Coarse pitch multipliers around the calibrated expectation. The widest
+     * gap is 9.7%; the refinement stage spans +-6% around the winner, so every
+     * true pitch within the 0.82..1.21 sweep is reached by some hypothesis.
+     */
+    private static final float[] PITCH_STEPS = {0.82f, 0.90f, 0.97f, 1.04f, 1.12f, 1.21f};
+    /**
+     * Coarse slot-centre offsets as a fraction of pitch. A residual of up to
+     * ~0.12 pitch still lands every probe inside the true tile, and the
+     * refinement stage covers the remaining +-0.04 around each seed, so the
+     * effective worst-case residual stays below 0.08 pitch (3px at pitch 42).
+     */
+    private static final float[] OFFSET_STEPS = {-0.16f, 0f, 0.16f};
+    /** Fine pitch multipliers used during local refinement (covers half gaps). */
+    private static final float[] FINE_PITCH_FACTORS = {0.94f, 0.97f, 1f, 1.03f, 1.06f};
+    /** Fine centre offsets around the coarse winner (fraction of pitch). */
+    private static final float[] FINE_OFFSET_DELTAS = {-0.04f, 0f, 0.04f};
+
+    private static final float PITCH_PRIOR_LINEAR = 1500f;
+    private static final float PITCH_PRIOR_QUADRATIC = 1500f;
+    private static final float UNCOVERED_PENALTY = 200f;
 
     public static final class PixelFrame {
         public final int[] pixels;
@@ -117,6 +146,8 @@ public final class VisionCore {
         float score;
         float separation;
         float noise;
+        float positiveFloor;
+        int uncovered;
         boolean known;
         boolean connected;
 
@@ -126,6 +157,19 @@ public final class VisionCore {
             for (int[] row : grid) for (int value : row) sb.append(value);
             return sb.toString();
         }
+    }
+
+    /** Mutable accumulator shared by both search stages. */
+    private static final class SearchScope {
+        float maximumSignal;
+        int x0;
+        int y0;
+        int x1;
+        int y1;
+        int areaWidth;
+        int areaHeight;
+        float expectedPitch;
+        boolean clippedArea;
     }
 
     public static BoardDetection detectBoard(PixelFrame frame, BoardGeometry geometry) {
@@ -173,7 +217,7 @@ public final class VisionCore {
             // automation will wait rather than guess if the split is weak.
             int gutter = estimateBoardGutterColour(frame, geometry);
             float[] colourEvidence = new float[evidence.length];
-            for (int i = 0; i < colourEvidence.length; i++) {
+            for (int i = 0; i < evidence.length; i++) {
                 colourEvidence[i] = colourDistance(centreColours[i], gutter);
             }
             Cluster1D colourClusters = cluster1D(colourEvidence);
@@ -242,148 +286,73 @@ public final class VisionCore {
                                               int areaWidth, int areaHeight,
                                               float expectedPitch) {
         PieceDetection out = new PieceDetection();
-        boolean clippedArea = slotCenterX - areaWidth / 2 < 0
+        SearchScope scope = new SearchScope();
+        scope.clippedArea = slotCenterX - areaWidth / 2 < 0
                 || slotCenterY - areaHeight / 2 < 0
                 || slotCenterX + areaWidth / 2 >= frame.width
                 || slotCenterY + areaHeight / 2 >= frame.height;
-        int x0 = clamp(slotCenterX - areaWidth / 2, 0, frame.width - 1);
-        int y0 = clamp(slotCenterY - areaHeight / 2, 0, frame.height - 1);
-        int x1 = clamp(slotCenterX + areaWidth / 2, 0, frame.width - 1);
-        int y1 = clamp(slotCenterY + areaHeight / 2, 0, frame.height - 1);
-        if (x1 - x0 < 30 || y1 - y0 < 30) {
+        scope.x0 = clamp(slotCenterX - areaWidth / 2, 0, frame.width - 1);
+        scope.y0 = clamp(slotCenterY - areaHeight / 2, 0, frame.height - 1);
+        scope.x1 = clamp(slotCenterX + areaWidth / 2, 0, frame.width - 1);
+        scope.y1 = clamp(slotCenterY + areaHeight / 2, 0, frame.height - 1);
+        if (scope.x1 - scope.x0 < 30 || scope.y1 - scope.y0 < 30) {
             out.confidence = 0f;
             out.reason = "Зона фигуры вне скриншота";
             return out;
         }
+        scope.areaWidth = areaWidth;
+        scope.areaHeight = areaHeight;
+        scope.expectedPitch = expectedPitch;
 
-        BackgroundModel background = estimateSlotBackground(frame, x0, y0, x1, y1);
+        BackgroundModel background = estimateSlotBackground(frame,
+                scope.x0, scope.y0, scope.x1, scope.y1);
         float basePitch = expectedPitch > 7f
                 ? expectedPitch : Math.min(areaWidth, areaHeight) / 5f;
         basePitch = Math.max(8f, basePitch);
+        scope.maximumSignal = 0f;
 
         List<PieceCandidate> candidates = new ArrayList<>();
-        float maximumSignal = 0f;
-        float noiseReference = Math.max(1f, background.spread);
 
-        final float[] offsets = {-0.12f, 0f, 0.12f};
-        for (int pitchStep = 0; pitchStep < 9; pitchStep++) {
-            float pitch = basePitch * (0.78f + pitchStep * (0.46f / 8f));
+        // Stage 1: broad pitch/offset sweep over shared lattices.
+        for (float pitchStep : PITCH_STEPS) {
+            float pitch = basePitch * pitchStep;
             if (pitch * 5f > Math.max(areaWidth, areaHeight) * 1.35f) continue;
+            for (float offsetY : OFFSET_STEPS) {
+                for (float offsetX : OFFSET_STEPS) {
+                    searchLattice(frame, background, scope, candidates,
+                            slotCenterX + offsetX * pitch,
+                            slotCenterY + offsetY * pitch, pitch);
+                }
+            }
+        }
 
-            for (float offsetY : offsets) {
-                for (float offsetX : offsets) {
-                    float fitCenterX = slotCenterX + offsetX * pitch;
-                    float fitCenterY = slotCenterY + offsetY * pitch;
-
-                    for (int rows = 1; rows <= MAX_PIECE_SIDE; rows++) {
-                        for (int cols = 1; cols <= MAX_PIECE_SIDE; cols++) {
-                            if ((rows - 1) * pitch > areaHeight * 0.92f
-                                    || (cols - 1) * pitch > areaWidth * 0.92f) continue;
-
-                            float[][] signal = new float[rows][cols];
-                            List<Float> innerValues = new ArrayList<>();
-                            for (int row = 0; row < rows; row++) {
-                                for (int col = 0; col < cols; col++) {
-                                    float px = fitCenterX + (col - (cols - 1) * 0.5f) * pitch;
-                                    float py = fitCenterY + (row - (rows - 1) * 0.5f) * pitch;
-                                    float value = measurePieceSignal(frame, px, py, pitch, background);
-                                    signal[row][col] = value;
-                                    innerValues.add(value);
-                                    maximumSignal = Math.max(maximumSignal, value);
-                                }
-                            }
-
-                            List<Float> outsideValues = measureCandidatePerimeter(frame,
-                                    fitCenterX, fitCenterY, rows, cols, pitch,
-                                    x0, y0, x1, y1, background);
-                            float outsideMedian = percentile(outsideValues, 0.50f);
-                            noiseReference = Math.max(noiseReference, outsideMedian);
-
-                            List<CellScore> ranked = new ArrayList<>();
-                            for (int row = 0; row < rows; row++) {
-                                for (int col = 0; col < cols; col++) {
-                                    ranked.add(new CellScore(row, col, signal[row][col]));
-                                }
-                            }
-                            ranked.sort((a, b) -> Float.compare(b.value, a.value));
-
-                            int maxBlocks = Math.min(MAX_PIECE_BLOCKS, ranked.size());
-                            for (int blocks = 1; blocks <= maxBlocks; blocks++) {
-                                int[][] grid = new int[rows][cols];
-                                for (int i = 0; i < blocks; i++) {
-                                    CellScore cell = ranked.get(i);
-                                    grid[cell.row][cell.col] = 1;
-                                }
-                                if (!isPlausibleCandidateGrid(grid)) continue;
-
-                                List<Float> positive = new ArrayList<>();
-                                List<Float> negative = new ArrayList<>(outsideValues);
-                                for (int row = 0; row < rows; row++) {
-                                    for (int col = 0; col < cols; col++) {
-                                        (grid[row][col] == 1 ? positive : negative)
-                                                .add(signal[row][col]);
-                                    }
-                                }
-
-                                float positiveFloor = percentile(positive, 0.20f);
-                                // A smaller template must explain neighbouring
-                                // blocks too. A high quantile prevents the old
-                                // failure where a 1x1 subset won inside a 3x3.
-                                float negativeCeiling = percentile(negative, 0.88f);
-                                float separation = positiveFloor - negativeCeiling;
-                                float required = Math.max(3.5f, background.spread * 0.10f + 2f);
-                                if (separation < required
-                                        || positiveFloor - outsideMedian < required + 1.5f) continue;
-
-                                float nextValue = blocks < ranked.size()
-                                        ? ranked.get(blocks).value : negativeCeiling;
-                                float rankGap = ranked.get(blocks - 1).value - nextValue;
-                                boolean known = isKnownShape(grid);
-                                boolean connected = isFourConnected(grid);
-                                float positiveMean = mean(positive);
-                                float positiveStd = std(positive, positiveMean);
-                                float score = separation * 4.2f
-                                        + positiveMean * 0.30f * blocks
-                                        + positiveMean * 0.20f
-                                        + Math.min(20f, Math.max(0f, rankGap)) * 0.9f
-                                        - positiveStd * 0.12f
-                                        + (known ? 40f : 0f)
-                                        + ((rows == 1 || cols == 1) ? blocks * 10f : 0f)
-                                        + (connected ? 8f : (known ? 0f : -55f));
-
-                                PieceCandidate candidate = new PieceCandidate();
-                                candidate.grid = deepCopy(grid);
-                                candidate.rows = rows;
-                                candidate.cols = cols;
-                                candidate.pitch = pitch;
-                                candidate.score = score;
-                                candidate.separation = separation;
-                                candidate.noise = Math.max(background.spread, outsideMedian);
-                                candidate.known = known;
-                                candidate.connected = connected;
-
-                                int[] anchor = nearestOccupiedToCentre(grid);
-                                candidate.anchorRow = anchor[0];
-                                candidate.anchorCol = anchor[1];
-                                candidate.sourceX = Math.round(fitCenterX
-                                        + (anchor[1] - (cols - 1) * 0.5f) * pitch);
-                                candidate.sourceY = Math.round(fitCenterY
-                                        + (anchor[0] - (rows - 1) * 0.5f) * pitch);
-                                addBoundedCandidate(candidates, candidate);
-                            }
-                        }
+        // Stage 2: local refinement around the two best distinct coarse
+        // hypotheses. Every candidate from both stages is ranked together at
+        // the end, so refinement can only improve, never evict, a winner.
+        List<PieceCandidate> seeds = distinctTopCandidates(candidates, 2);
+        for (PieceCandidate seed : seeds) {
+            float centerX = latticeCenterX(seed);
+            float centerY = latticeCenterY(seed);
+            for (float factor : FINE_PITCH_FACTORS) {
+                float pitch = seed.pitch * factor;
+                if (pitch * 5f > Math.max(areaWidth, areaHeight) * 1.35f) continue;
+                for (float dy : FINE_OFFSET_DELTAS) {
+                    for (float dx : FINE_OFFSET_DELTAS) {
+                        searchLattice(frame, background, scope, candidates,
+                                centerX + dx * pitch, centerY + dy * pitch, pitch);
                     }
                 }
             }
         }
 
+        float emptyLimit = emptySlotLimit(background);
+        boolean confidentEmpty = scope.maximumSignal <= emptyLimit;
         if (candidates.isEmpty()) {
-            float emptyLimit = noiseReference + Math.max(6f, background.spread * 0.35f + 3f);
             out.exists = false;
-            out.confidence = maximumSignal <= emptyLimit ? 0.94f : 0.42f;
-            out.reason = maximumSignal <= emptyLimit
+            out.confidence = confidentEmpty ? 0.94f : 0.42f;
+            out.reason = confidentEmpty
                     ? "Слот уверенно пуст" : "Неоднозначный шум в слоте";
-            if (clippedArea) {
+            if (scope.clippedArea) {
                 out.confidence = Math.min(out.confidence, 0.55f);
                 out.reason += "; зона обрезана краем экрана";
             }
@@ -392,6 +361,23 @@ public final class VisionCore {
 
         candidates.sort((a, b) -> Float.compare(b.score, a.score));
         PieceCandidate best = candidates.get(0);
+
+        // A real piece must rise above the empty-slot noise ceiling; otherwise
+        // a lucky noise pattern would masquerade as a weak piece. The ceiling
+        // is derived from the slot background only: ring statistics of windows
+        // that touch the piece would contaminate it.
+        if (best.positiveFloor <= emptyLimit) {
+            out.exists = false;
+            out.confidence = confidentEmpty ? 0.92f : 0.45f;
+            out.reason = confidentEmpty
+                    ? "Слот уверенно пуст" : "Сигнал слабее порога пустого слота";
+            if (scope.clippedArea) {
+                out.confidence = Math.min(out.confidence, 0.55f);
+                out.reason += "; зона обрезана краем экрана";
+            }
+            return out;
+        }
+
         PieceCandidate runner = null;
         String bestSignature = best.signature();
         for (int i = 1; i < candidates.size(); i++) {
@@ -424,31 +410,337 @@ public final class VisionCore {
         out.reason = best.known ? "Форма совпала с библиотекой"
                 : (best.connected ? "Новая связная форма распознана по решётке"
                 : "Новая разрывная форма требует ручной проверки");
-        if (clippedArea) {
+        if (scope.clippedArea) {
             out.confidence = Math.min(out.confidence, 0.55f);
             out.reason += "; зона обрезана краем экрана";
         }
         return out;
     }
 
-    private static void addBoundedCandidate(List<PieceCandidate> candidates,
-                                            PieceCandidate candidate) {
-        candidates.add(candidate);
-        if (candidates.size() > 512) {
-            candidates.sort((first, second) -> Float.compare(second.score, first.score));
-            candidates.subList(256, candidates.size()).clear();
+    /**
+     * Ceiling for "the slot is empty" decisions, derived from the background
+     * model only so piece rings can never raise it.
+     */
+    private static float emptySlotLimit(BackgroundModel background) {
+        return background.spread + Math.max(8f, background.spread * 0.5f + 4f);
+    }
+
+    /** Centre of the lattice that produced the candidate (for refinement). */
+    private static float latticeCenterX(PieceCandidate candidate) {
+        return candidate.sourceX
+                - (candidate.anchorCol - (candidate.cols - 1) * 0.5f) * candidate.pitch;
+    }
+
+    private static float latticeCenterY(PieceCandidate candidate) {
+        return candidate.sourceY
+                - (candidate.anchorRow - (candidate.rows - 1) * 0.5f) * candidate.pitch;
+    }
+
+    /** Top hypotheses with distinct signatures, best first. */
+    private static List<PieceCandidate> distinctTopCandidates(List<PieceCandidate> candidates,
+                                                              int limit) {
+        List<PieceCandidate> seeds = new ArrayList<>();
+        List<String> signatures = new ArrayList<>();
+        PieceCandidate[] sorted = candidates.toArray(new PieceCandidate[0]);
+        Arrays.sort(sorted, (a, b) -> Float.compare(b.score, a.score));
+        for (PieceCandidate candidate : sorted) {
+            String signature = candidate.signature();
+            if (signatures.contains(signature)) continue;
+            seeds.add(candidate);
+            signatures.add(signature);
+            if (seeds.size() >= limit) break;
+        }
+        return seeds;
+    }
+
+    /**
+     * Evaluates one lattice (fixed centre and pitch). Signals of the odd and
+     * half-step grids are measured once and shared by every window size, which
+     * removes the old per-(rows,cols) re-measurement and its allocations.
+     */
+    private static void searchLattice(PixelFrame frame, BackgroundModel background,
+                                      SearchScope scope, List<PieceCandidate> candidates,
+                                      float fitCenterX, float fitCenterY, float pitch) {
+        // Odd lattice: integer steps -3..3 (covers a 5-wide window plus ring).
+        // Half lattice: half-integer steps -2.5..2.5 (even windows plus ring).
+        float[] oddX = new float[7];
+        float[] oddY = new float[7];
+        float[] halfX = new float[6];
+        float[] halfY = new float[6];
+        for (int i = 0; i < 7; i++) {
+            oddX[i] = fitCenterX + (i - 3) * pitch;
+            oddY[i] = fitCenterY + (i - 3) * pitch;
+        }
+        for (int i = 0; i < 6; i++) {
+            halfX[i] = fitCenterX + (i - 2.5f) * pitch;
+            halfY[i] = fitCenterY + (i - 2.5f) * pitch;
+        }
+
+        float[][] oddOdd = new float[7][7];
+        float[][] oddHalf = new float[7][6];
+        float[][] halfOdd = new float[6][7];
+        float[][] halfHalf = new float[6][6];
+        for (int iy = 0; iy < 7; iy++) {
+            for (int ix = 0; ix < 7; ix++) {
+                oddOdd[iy][ix] = measurePieceSignal(frame, oddX[ix], oddY[iy], pitch, background);
+            }
+        }
+        for (int iy = 0; iy < 7; iy++) {
+            for (int ix = 0; ix < 6; ix++) {
+                oddHalf[iy][ix] = measurePieceSignal(frame, halfX[ix], oddY[iy], pitch, background);
+            }
+        }
+        for (int iy = 0; iy < 6; iy++) {
+            for (int ix = 0; ix < 7; ix++) {
+                halfOdd[iy][ix] = measurePieceSignal(frame, oddX[ix], halfY[iy], pitch, background);
+            }
+        }
+        for (int iy = 0; iy < 6; iy++) {
+            for (int ix = 0; ix < 6; ix++) {
+                halfHalf[iy][ix] = measurePieceSignal(frame, halfX[ix], halfY[iy], pitch, background);
+            }
+        }
+
+        trackMaximum(oddOdd, oddX, oddY, scope);
+        trackMaximum(oddHalf, halfX, oddY, scope);
+        trackMaximum(halfOdd, oddX, halfY, scope);
+        trackMaximum(halfHalf, halfX, halfY, scope);
+
+        for (int rows = 1; rows <= MAX_PIECE_SIDE; rows++) {
+            if ((rows - 1) * pitch > scope.areaHeight * 0.92f) continue;
+            boolean rowOdd = (rows & 1) == 1;
+            for (int cols = 1; cols <= MAX_PIECE_SIDE; cols++) {
+                if ((cols - 1) * pitch > scope.areaWidth * 0.92f) continue;
+                boolean colOdd = (cols & 1) == 1;
+                float[][] signals;
+                float[] xs;
+                float[] ys;
+                if (rowOdd && colOdd) {
+                    signals = oddOdd; xs = oddX; ys = oddY;
+                } else if (rowOdd) {
+                    signals = oddHalf; xs = halfX; ys = oddY;
+                } else if (colOdd) {
+                    signals = halfOdd; xs = oddX; ys = halfY;
+                } else {
+                    signals = halfHalf; xs = halfX; ys = halfY;
+                }
+                evaluateWindow(frame, background, scope, candidates,
+                        signals, xs, ys, rows, cols, pitch, fitCenterX, fitCenterY);
+            }
         }
     }
 
-    private static final class CellScore {
-        final int row;
-        final int col;
-        final float value;
+    /**
+     * Tracks the strongest lattice signal, but only for points inside the
+     * calibrated slot area: a tray panel edge just outside the area is not
+     * evidence about this slot and would poison the empty/ambiguous decision.
+     */
+    private static void trackMaximum(float[][] grid, float[] xs, float[] ys, SearchScope scope) {
+        for (int iy = 0; iy < grid.length; iy++) {
+            if (ys[iy] < scope.y0 || ys[iy] > scope.y1) continue;
+            for (int ix = 0; ix < grid[iy].length; ix++) {
+                if (xs[ix] < scope.x0 || xs[ix] > scope.x1) continue;
+                float value = grid[iy][ix];
+                if (value > scope.maximumSignal) scope.maximumSignal = value;
+            }
+        }
+    }
 
-        CellScore(int row, int col, float value) {
-            this.row = row;
-            this.col = col;
-            this.value = value;
+    private static void evaluateWindow(PixelFrame frame, BackgroundModel background,
+                                       SearchScope scope, List<PieceCandidate> candidates,
+                                       float[][] signals, float[] xs, float[] ys,
+                                       int rows, int cols, float pitch,
+                                       float fitCenterX, float fitCenterY) {
+        int yStart;
+        int xStart;
+        if ((rows & 1) == 1) yStart = 3 - (rows - 1) / 2;
+        else yStart = 2 - (rows - 1) / 2; // centre between indices 2 and 3
+        if ((cols & 1) == 1) xStart = 3 - (cols - 1) / 2;
+        else xStart = 2 - (cols - 1) / 2;
+
+        int windowCells = rows * cols;
+        float[] windowSignals = new float[windowCells];
+        int index = 0;
+        float maxWindowSignal = 0f;
+        for (int row = 0; row < rows; row++) {
+            for (int col = 0; col < cols; col++) {
+                float value = signals[yStart + row][xStart + col];
+                windowSignals[index++] = value;
+                if (value > maxWindowSignal) maxWindowSignal = value;
+            }
+        }
+
+        // Ring: positions just outside the window on the same lattice. Points
+        // whose tile would leave the calibrated area are kept separately so a
+        // neighbouring slot never contaminates the separation statistic.
+        int maxRing = 2 * rows + 2 * cols + 4;
+        float[] ringValues = new float[maxRing];
+        float[] outsideValues = new float[maxRing];
+        int ringCount = 0;
+        int outsideCount = 0;
+        for (int ringRow = -1; ringRow <= rows; ringRow++) {
+            for (int ringCol = -1; ringCol <= cols; ringCol++) {
+                if (ringRow >= 0 && ringRow < rows && ringCol >= 0 && ringCol < cols) continue;
+                if (ringRow != -1 && ringRow != rows && ringCol != -1 && ringCol != cols) continue;
+                int signalY = yStart + ringRow;
+                int signalX = xStart + ringCol;
+                if (signalY < 0 || signalY >= signals.length
+                        || signalX < 0 || signalX >= signals[0].length) continue;
+                float value = signals[signalY][signalX];
+                ringValues[ringCount++] = value;
+                float px = xs[signalX];
+                float py = ys[signalY];
+                float half = pitch * 0.45f;
+                if (px - half < scope.x0 || px + half > scope.x1
+                        || py - half < scope.y0 || py + half > scope.y1) continue;
+                outsideValues[outsideCount++] = value;
+            }
+        }
+        if (outsideCount == 0) outsideValues[outsideCount++] = 0f;
+        float outsideMedian = percentileOfCopy(outsideValues, outsideCount, 0.50f);
+
+        float required = Math.max(3.5f, background.spread * 0.10f + 2f);
+        // Quick rejection: the separation and contrast tests both require the
+        // strongest window cell to beat the ring median by a margin. Background
+        // windows therefore cost a few additions instead of fifteen sorts.
+        if (maxWindowSignal - outsideMedian < required + 1.5f) return;
+
+        // Window cells ranked by signal, descending (primitive sort: at most 25 keys).
+        int[] rankedOrder = new int[windowCells];
+        for (int i = 0; i < windowCells; i++) rankedOrder[i] = i;
+        for (int i = 1; i < windowCells; i++) {
+            int key = rankedOrder[i];
+            float keyValue = windowSignals[key];
+            int j = i - 1;
+            while (j >= 0 && windowSignals[rankedOrder[j]] < keyValue) {
+                rankedOrder[j + 1] = rankedOrder[j];
+                j--;
+            }
+            rankedOrder[j + 1] = key;
+        }
+
+        int maxBlocks = Math.min(MAX_PIECE_BLOCKS, windowCells);
+        float[] negativeScratch = new float[windowCells + outsideCount];
+        int[][] grid = new int[rows][cols];
+
+        for (int blocks = 1; blocks <= maxBlocks; blocks++) {
+            for (int[] row : grid) Arrays.fill(row, 0);
+            for (int i = 0; i < blocks; i++) {
+                int cell = rankedOrder[i];
+                grid[cell / cols][cell % cols] = 1;
+            }
+            if (!isPlausibleCandidateGrid(grid)) continue;
+
+            // positive = top-`blocks` signals (already sorted descending).
+            float positiveFloor = percentileDescTop(rankedOrder, windowSignals, blocks, 0.20f);
+
+            // negative = remaining window cells plus the in-area ring.
+            int negativeCount = 0;
+            for (int i = blocks; i < windowCells; i++) {
+                negativeScratch[negativeCount++] = windowSignals[rankedOrder[i]];
+            }
+            System.arraycopy(outsideValues, 0, negativeScratch, negativeCount, outsideCount);
+            negativeCount += outsideCount;
+            float negativeCeiling = percentileOfCopy(negativeScratch, negativeCount, 0.88f);
+            float separation = positiveFloor - negativeCeiling;
+            if (separation < required
+                    || positiveFloor - outsideMedian < required + 1.5f) continue;
+
+            // Coverage: strong ring points left outside the chosen window mean
+            // a shorter window is hiding inside a larger real piece.
+            float coverageFloor = Math.max(required, positiveFloor * 0.55f);
+            int uncovered = 0;
+            for (int i = 0; i < ringCount; i++) {
+                if (ringValues[i] >= coverageFloor) uncovered++;
+            }
+
+            float nextRanked = blocks < windowCells
+                    ? windowSignals[rankedOrder[blocks]] : negativeCeiling;
+            float rankGap = windowSignals[rankedOrder[blocks - 1]] - nextRanked;
+            boolean known = isKnownShape(grid);
+            boolean connected = isFourConnected(grid);
+            boolean kingConnected = connected || isEightConnected(grid);
+            float positiveMean = 0f;
+            for (int i = 0; i < blocks; i++) positiveMean += windowSignals[rankedOrder[i]];
+            positiveMean /= blocks;
+            float positiveVariance = 0f;
+            for (int i = 0; i < blocks; i++) {
+                float difference = windowSignals[rankedOrder[i]] - positiveMean;
+                positiveVariance += difference * difference;
+            }
+            float positiveStd = (float) Math.sqrt(positiveVariance / blocks);
+
+            float relativePitchDeviation = scope.expectedPitch > 7f
+                    ? Math.abs(pitch - scope.expectedPitch) / scope.expectedPitch : 0f;
+            float pitchPenalty = PITCH_PRIOR_LINEAR * relativePitchDeviation
+                    + PITCH_PRIOR_QUADRATIC * relativePitchDeviation * relativePitchDeviation;
+
+            float score = separation * 4.2f
+                    + positiveMean * 0.30f * blocks
+                    + positiveMean * 0.20f
+                    + Math.min(20f, Math.max(0f, rankGap)) * 0.9f
+                    - positiveStd * 0.12f
+                    + (known ? 40f : 0f)
+                    + ((rows == 1 || cols == 1) ? blocks * 10f : 0f)
+                    + (connected ? 8f : (kingConnected ? 0f : -55f))
+                    - pitchPenalty
+                    - uncovered * UNCOVERED_PENALTY;
+
+            PieceCandidate candidate = new PieceCandidate();
+            candidate.grid = deepCopy(grid);
+            candidate.rows = rows;
+            candidate.cols = cols;
+            candidate.pitch = pitch;
+            candidate.score = score;
+            candidate.separation = separation;
+            candidate.noise = Math.max(background.spread, outsideMedian);
+            candidate.positiveFloor = positiveFloor;
+            candidate.uncovered = uncovered;
+            candidate.known = known;
+            candidate.connected = connected;
+
+            int[] anchor = nearestOccupiedToCentre(grid);
+            candidate.anchorRow = anchor[0];
+            candidate.anchorCol = anchor[1];
+            candidate.sourceX = Math.round(fitCenterX
+                    + (anchor[1] - (cols - 1) * 0.5f) * pitch);
+            candidate.sourceY = Math.round(fitCenterY
+                    + (anchor[0] - (rows - 1) * 0.5f) * pitch);
+            addBoundedCandidate(candidates, candidate);
+        }
+    }
+
+    /**
+     * ASC percentile of the top {@code count} entries of a descending-ordered
+     * sample, computed without re-sorting.
+     */
+    private static float percentileDescTop(int[] descendingOrder, float[] values,
+                                           int count, float fraction) {
+        if (count <= 0) return 0f;
+        if (count == 1) return values[descendingOrder[0]];
+        float position = clamp01(fraction) * (count - 1);
+        int low = (int) position;
+        int high = Math.min(count - 1, low + 1);
+        float part = position - low;
+        // Descending order reversed is ascending order.
+        float first = values[descendingOrder[count - 1 - low]];
+        float second = values[descendingOrder[count - 1 - high]];
+        return first + (second - first) * part;
+    }
+
+    private static float percentileOfCopy(float[] source, int count, float fraction) {
+        if (count <= 0) return 0f;
+        float[] copy = Arrays.copyOf(source, count);
+        Arrays.sort(copy);
+        return percentileSorted(copy, fraction);
+    }
+
+    private static void addBoundedCandidate(List<PieceCandidate> candidates,
+                                            PieceCandidate candidate) {
+        candidates.add(candidate);
+        if (candidates.size() > 768) {
+            candidates.sort((first, second) -> Float.compare(second.score, first.score));
+            candidates.subList(384, candidates.size()).clear();
         }
     }
 
@@ -695,14 +987,15 @@ public final class VisionCore {
     }
 
     private static TileMeasure measureAxisAlignedTile(PixelFrame frame,
-                                                       float centerX, float centerY, float pitch) {
+                                                       float centerX, float centerY,
+                                                       float pitch) {
         TileMeasure out = new TileMeasure();
         float[] sides = new float[4];
         for (int side = 0; side < 4; side++) {
-            float[] bevel = new float[7];
-            float[] boundary = new float[7];
-            for (int i = 0; i < 7; i++) {
-                float along = 0.24f + i * (0.52f / 6f);
+            float[] bevel = new float[5];
+            float[] boundary = new float[5];
+            for (int i = 0; i < 5; i++) {
+                float along = 0.24f + i * (0.52f / 4f);
                 float[] a = sideCoordinates(side, 0.075f, along);
                 float[] b = sideCoordinates(side, 0.29f, along);
                 float[] c = sideCoordinates(side, 0.015f, along);
@@ -736,10 +1029,10 @@ public final class VisionCore {
                                               float pitch) {
         long red = 0, green = 0, blue = 0;
         int count = 0;
-        for (int y = 0; y < 5; y++) {
-            float v = 0.30f + y * 0.10f;
-            for (int x = 0; x < 5; x++) {
-                float u = 0.30f + x * 0.10f;
+        for (int y = 0; y < 3; y++) {
+            float v = 0.32f + y * 0.18f;
+            for (int x = 0; x < 3; x++) {
+                float u = 0.32f + x * 0.18f;
                 int colour = frame.get(Math.round(centerX + (u - 0.5f) * pitch),
                         Math.round(centerY + (v - 0.5f) * pitch));
                 red += red(colour);
@@ -749,27 +1042,6 @@ public final class VisionCore {
             }
         }
         return rgb((int) (red / count), (int) (green / count), (int) (blue / count));
-    }
-
-    private static List<Float> measureCandidatePerimeter(PixelFrame frame,
-                                                          float centerX, float centerY,
-                                                          int rows, int cols, float pitch,
-                                                          int x0, int y0, int x1, int y1,
-                                                          BackgroundModel background) {
-        List<Float> values = new ArrayList<>();
-        for (int row = -1; row <= rows; row++) {
-            for (int col = -1; col <= cols; col++) {
-                if (row >= 0 && row < rows && col >= 0 && col < cols) continue;
-                if (row != -1 && row != rows && col != -1 && col != cols) continue;
-                float px = centerX + (col - (cols - 1) * 0.5f) * pitch;
-                float py = centerY + (row - (rows - 1) * 0.5f) * pitch;
-                float half = pitch * 0.45f;
-                if (px - half < x0 || px + half > x1 || py - half < y0 || py + half > y1) continue;
-                values.add(measurePieceSignal(frame, px, py, pitch, background));
-            }
-        }
-        if (values.isEmpty()) values.add(0f);
-        return values;
     }
 
     static boolean isPlausibleCandidateGrid(int[][] grid) {
@@ -824,6 +1096,16 @@ public final class VisionCore {
     }
 
     private static boolean isFourConnected(int[][] grid) {
+        return reachability(grid, false) >= 0;
+    }
+
+    /** King-move connectivity: every real Block Blast piece satisfies it. */
+    private static boolean isEightConnected(int[][] grid) {
+        return reachability(grid, true) >= 0;
+    }
+
+    /** Returns reached cell count, or -1 when the grid is not connected. */
+    private static int reachability(int[][] grid, boolean diagonal) {
         int rows = grid.length, cols = grid[0].length;
         int total = 0, startRow = -1, startCol = -1;
         for (int row = 0; row < rows; row++) {
@@ -835,7 +1117,7 @@ public final class VisionCore {
                 }
             }
         }
-        if (total <= 1) return true;
+        if (total <= 1) return total;
         boolean[][] visited = new boolean[rows][cols];
         int[] queueRows = new int[rows * cols];
         int[] queueCols = new int[rows * cols];
@@ -844,23 +1126,26 @@ public final class VisionCore {
         queueCols[tail++] = startCol;
         visited[startRow][startCol] = true;
         int reached = 0;
-        final int[][] directions = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
         while (head < tail) {
             int row = queueRows[head];
             int col = queueCols[head++];
             reached++;
-            for (int[] direction : directions) {
-                int nextRow = row + direction[0];
-                int nextCol = col + direction[1];
-                if (nextRow >= 0 && nextRow < rows && nextCol >= 0 && nextCol < cols
-                        && !visited[nextRow][nextCol] && grid[nextRow][nextCol] == 1) {
-                    visited[nextRow][nextCol] = true;
-                    queueRows[tail] = nextRow;
-                    queueCols[tail++] = nextCol;
+            for (int dr = -1; dr <= 1; dr++) {
+                for (int dc = -1; dc <= 1; dc++) {
+                    if (dr == 0 && dc == 0) continue;
+                    if (!diagonal && dr != 0 && dc != 0) continue;
+                    int nextRow = row + dr;
+                    int nextCol = col + dc;
+                    if (nextRow >= 0 && nextRow < rows && nextCol >= 0 && nextCol < cols
+                            && !visited[nextRow][nextCol] && grid[nextRow][nextCol] == 1) {
+                        visited[nextRow][nextCol] = true;
+                        queueRows[tail] = nextRow;
+                        queueCols[tail++] = nextCol;
+                    }
                 }
             }
         }
-        return reached == total;
+        return reached == total ? reached : -1;
     }
 
     public static boolean isKnownShape(int[][] grid) {
@@ -902,14 +1187,6 @@ public final class VisionCore {
         return percentileSorted(deviations, 0.50f);
     }
 
-    private static float percentile(List<Float> values, float fraction) {
-        if (values == null || values.isEmpty()) return 0f;
-        float[] copy = new float[values.size()];
-        for (int i = 0; i < copy.length; i++) copy[i] = values.get(i);
-        Arrays.sort(copy);
-        return percentileSorted(copy, fraction);
-    }
-
     private static float percentileSorted(float[] sorted, float fraction) {
         if (sorted.length == 0) return 0f;
         float position = clamp01(fraction) * (sorted.length - 1);
@@ -917,23 +1194,6 @@ public final class VisionCore {
         int high = Math.min(sorted.length - 1, low + 1);
         float part = position - low;
         return sorted[low] + (sorted[high] - sorted[low]) * part;
-    }
-
-    private static float mean(List<Float> values) {
-        if (values.isEmpty()) return 0f;
-        float sum = 0f;
-        for (float value : values) sum += value;
-        return sum / values.size();
-    }
-
-    private static float std(List<Float> values, float mean) {
-        if (values.size() < 2) return 0f;
-        float sum = 0f;
-        for (float value : values) {
-            float difference = value - mean;
-            sum += difference * difference;
-        }
-        return (float) Math.sqrt(sum / values.size());
     }
 
     private static int medianColour(int[] colours, int count) {
@@ -986,7 +1246,7 @@ public final class VisionCore {
             {{1, 1}}, {{1, 1, 1}}, {{1, 1, 1, 1}}, {{1, 1, 1, 1, 1}},
             {{1}, {1}}, {{1}, {1}, {1}}, {{1}, {1}, {1}, {1}}, {{1}, {1}, {1}, {1}, {1}},
             {{1, 1}, {1, 1}},
-            {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
+            {{1, 1, 1}, {1, 1, 1}},
             {{1, 1}, {1, 0}}, {{1, 1}, {0, 1}}, {{1, 0}, {1, 1}}, {{0, 1}, {1, 1}},
             {{1, 0, 0}, {1, 1, 1}}, {{0, 0, 1}, {1, 1, 1}},
             {{1, 1, 1}, {1, 0, 0}}, {{1, 1, 1}, {0, 0, 1}},
@@ -1029,6 +1289,10 @@ public final class VisionCore {
             {{0, 0, 1}, {1, 1, 1}, {0, 0, 1}},
 
             {{1, 1, 1, 1, 1}, {1, 1, 1, 1, 1}},
-            {{1, 1}, {1, 1}, {1, 1}, {1, 1}, {1, 1}}
+            {{1, 1}, {1, 1}, {1, 1}, {1, 1}, {1, 1}},
+
+            // Quincunx (X): five blocks joined only through the centre. Some
+            // Classic A/B pools ship it, so it must never be treated as noise.
+            {{1, 0, 1}, {0, 1, 0}, {1, 0, 1}}
     };
 }

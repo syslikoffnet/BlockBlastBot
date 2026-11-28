@@ -61,32 +61,42 @@ public class ScreenAnalyzer {
     /**
      * Captures three frames and analyses their per-channel median. Transient
      * particles, highlights and line-clear flashes disappear instead of being
-     * mistaken for blocks.
+     * mistaken for blocks. The three frames are taken inside one root session
+     * (fallback: one session per frame), which removes two `su` startups —
+     * the largest fixed cost of every analysis cycle.
      */
     public boolean captureAndAnalyze() {
         log.setLength(0);
         int[][] frames = new int[TEMPORAL_FRAMES][];
-        int width = 0;
-        int height = 0;
+        int[] dimensions = new int[2];
         int captured = 0;
 
         try {
-            for (int index = 0; index < TEMPORAL_FRAMES; index++) {
-                Bitmap bitmap = takeScreenshot();
-                if (bitmap == null) continue;
-                if (captured == 0) {
-                    width = bitmap.getWidth();
-                    height = bitmap.getHeight();
+            String[] batchPaths = captureThreeFramesBatch();
+            if (batchPaths != null) {
+                for (String path : batchPaths) {
+                    int[] pixels = decodeFramePixels(path, dimensions);
+                    if (pixels != null) frames[captured++] = pixels;
                 }
-                if (bitmap.getWidth() != width || bitmap.getHeight() != height) {
-                    bitmap.recycle();
-                    continue;
+            }
+            if (captured == 0) {
+                // Fallback: some root shells reject compound commands.
+                for (int index = 0; index < TEMPORAL_FRAMES; index++) {
+                    File file = new File(SCREENSHOT_PATH);
+                    if (file.exists()) file.delete();
+                    Process process = Runtime.getRuntime().exec(new String[]{"su", "-c",
+                            "screencap -p " + SCREENSHOT_PATH
+                                    + " && chmod 644 " + SCREENSHOT_PATH});
+                    int exit = process.waitFor();
+                    process.getInputStream().close();
+                    process.getErrorStream().close();
+                    process.getOutputStream().close();
+                    if (exit == 0) {
+                        int[] pixels = decodeFramePixels(SCREENSHOT_PATH, dimensions);
+                        if (pixels != null) frames[captured++] = pixels;
+                    }
+                    if (index + 1 < TEMPORAL_FRAMES) Thread.sleep(70);
                 }
-                int[] pixels = new int[width * height];
-                bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
-                bitmap.recycle();
-                frames[captured++] = pixels;
-                if (index + 1 < TEMPORAL_FRAMES) Thread.sleep(70);
             }
         } catch (OutOfMemoryError memoryError) {
             Log.e(TAG, "Temporal capture OOM; using available frame", memoryError);
@@ -94,6 +104,8 @@ public class ScreenAnalyzer {
             Log.e(TAG, "Temporal capture failed", error);
         }
 
+        int width = dimensions[0];
+        int height = dimensions[1];
         if (captured == 0 || width <= 0 || height <= 0) {
             L("❌ Не удалось получить скриншот");
             reliable = false;
@@ -415,21 +427,56 @@ public class ScreenAnalyzer {
         ownsLastBitmap = owned;
     }
 
-    private Bitmap takeScreenshot() {
+    /** One root session producing all three temporal frames; null on failure. */
+    private String[] captureThreeFramesBatch() {
         try {
-            File file = new File(SCREENSHOT_PATH);
-            if (file.exists()) file.delete();
-            Process process = Runtime.getRuntime().exec(new String[]{"su", "-c",
-                    "screencap -p " + SCREENSHOT_PATH + " && chmod 644 " + SCREENSHOT_PATH});
+            String[] paths = {
+                    "/data/local/tmp/bbbot_f0.png",
+                    "/data/local/tmp/bbbot_f1.png",
+                    "/data/local/tmp/bbbot_f2.png"
+            };
+            for (String path : paths) {
+                File file = new File(path);
+                if (file.exists()) file.delete();
+            }
+            String command = "screencap -p " + paths[0]
+                    + " && sleep 0.07 && screencap -p " + paths[1]
+                    + " && sleep 0.07 && screencap -p " + paths[2]
+                    + " && chmod 644 " + paths[0] + " " + paths[1] + " " + paths[2];
+            Process process = Runtime.getRuntime().exec(new String[]{"su", "-c", command});
             int exit = process.waitFor();
             process.getInputStream().close();
             process.getErrorStream().close();
             process.getOutputStream().close();
-            if (exit != 0 || !file.exists() || file.length() < 1000) return null;
-            return BitmapFactory.decodeFile(SCREENSHOT_PATH);
+            if (exit != 0) return null;
+            for (String path : paths) {
+                File file = new File(path);
+                if (!file.exists() || file.length() < 1000) return null;
+            }
+            return paths;
         } catch (Exception error) {
-            Log.e(TAG, "Screenshot failed", error);
+            Log.w(TAG, "Batch screenshot failed; falling back to per-frame capture", error);
             return null;
+        }
+    }
+
+    /** Decodes a frame and keeps it only when its size matches previous frames. */
+    private int[] decodeFramePixels(String path, int[] dimensions) {
+        Bitmap bitmap = BitmapFactory.decodeFile(path);
+        if (bitmap == null) return null;
+        try {
+            if (dimensions[0] == 0) {
+                dimensions[0] = bitmap.getWidth();
+                dimensions[1] = bitmap.getHeight();
+            }
+            if (bitmap.getWidth() != dimensions[0] || bitmap.getHeight() != dimensions[1]) {
+                return null;
+            }
+            int[] pixels = new int[dimensions[0] * dimensions[1]];
+            bitmap.getPixels(pixels, 0, dimensions[0], 0, 0, dimensions[0], dimensions[1]);
+            return pixels;
+        } finally {
+            bitmap.recycle();
         }
     }
 
