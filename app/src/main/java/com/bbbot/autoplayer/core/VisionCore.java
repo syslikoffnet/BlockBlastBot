@@ -199,40 +199,55 @@ public final class VisionCore {
         // A stable board has no complete row/column, therefore it has at least
         // eight empty cells. Starting at that guaranteed low cluster avoids
         // splitting differently coloured blocks into "medium" and "bright".
-        Cluster1D edgeClusters = clusterByFirstGap(evidence, BOARD_SIZE);
-        float[] sortedEvidence = evidence.clone();
-        Arrays.sort(sortedEvidence);
-        float median = percentileSorted(sortedEvidence, 0.50f);
-        float mad = medianAbsoluteDeviation(evidence, median);
-        float maximum = sortedEvidence[sortedEvidence.length - 1];
-
-        boolean allEmpty = !edgeClusters.separated
-                && maximum <= median + Math.max(4.5f, mad * 7f + 1.5f);
-        float[] classifier = evidence;
-        Cluster1D chosen = edgeClusters;
-
-        if (!edgeClusters.separated && !allEmpty) {
-            // Fallback for completely flat skins: compare cell interiors with
-            // the grid gutters. It is deliberately marked lower-confidence;
-            // automation will wait rather than guess if the split is weak.
-            int gutter = estimateBoardGutterColour(frame, geometry);
-            float[] colourEvidence = new float[evidence.length];
-            for (int i = 0; i < evidence.length; i++) {
-                colourEvidence[i] = colourDistance(centreColours[i], gutter);
-            }
-            Cluster1D colourClusters = cluster1D(colourEvidence);
-            if (colourClusters.separated) {
-                classifier = colourEvidence;
-                chosen = colourClusters;
-                out.fallbackUsed = true;
-            }
+        //
+        // Primary signal: cell interior colour vs the grid gutter. Unlike the
+        // four-sided edge probe this does not depend on where the thin grid
+        // line sits inside the ±2 px boundary zone — real skins draw that line
+        // a few pixels off-centre, which used to zero out one side of almost
+        // every cell and made full boards read as empty.
+        int gutter = estimateBoardGutterColour(frame, geometry);
+        float[] colourEvidence = new float[evidence.length];
+        for (int i = 0; i < evidence.length; i++) {
+            colourEvidence[i] = colourDistance(centreColours[i], gutter);
         }
+        Cluster1D colourClusters = clusterByFirstGap(colourEvidence, BOARD_SIZE);
+        Cluster1D edgeClusters = clusterByFirstGap(evidence, BOARD_SIZE);
+
+        float[] sortedColour = colourEvidence.clone();
+        Arrays.sort(sortedColour);
+        float colourMedian = percentileSorted(sortedColour, 0.50f);
+        float colourMad = medianAbsoluteDeviation(colourEvidence, colourMedian);
+        float colourMaximum = sortedColour[sortedColour.length - 1];
+        boolean colourFlat = colourMaximum
+                <= colourMedian + Math.max(4.5f, colourMad * 7f + 1.5f);
+
+        // Empty board: interiors sit on the gutter colour, nothing separates.
+        boolean allEmpty = !colourClusters.separated && !edgeClusters.separated
+                && colourFlat;
+
+        float[] classifier;
+        Cluster1D chosen;
+        boolean edgeFallback = false;
+        if (colourClusters.separated) {
+            classifier = colourEvidence;
+            chosen = colourClusters;
+        } else if (edgeClusters.separated) {
+            // Reserve path for skins whose blocks match the gutter colour:
+            // fall back to the four-sided edge probe, marked lower-confidence.
+            classifier = evidence;
+            chosen = edgeClusters;
+            edgeFallback = true;
+        } else {
+            classifier = colourEvidence;
+            chosen = null;
+        }
+        out.fallbackUsed = edgeFallback;
 
         float[] confidences = new float[evidence.length];
         if (allEmpty) {
-            out.threshold = median + Math.max(4.5f, mad * 7f + 1.5f);
+            out.threshold = colourMedian + Math.max(4.5f, colourMad * 7f + 1.5f);
             Arrays.fill(confidences, 0.93f);
-        } else if (chosen.separated) {
+        } else if (chosen != null && chosen.separated) {
             out.threshold = chosen.threshold;
             float marginScale = Math.max(2f, (chosen.highMean - chosen.lowMean) * 0.18f);
             for (int i = 0; i < classifier.length; i++) {
@@ -276,8 +291,8 @@ public final class VisionCore {
 
         out.valid = true;
         out.reason = allEmpty ? "Поле уверенно пустое"
-                : (out.fallbackUsed ? "Резервная классификация по фону"
-                : "Четырёхсторонние границы блоков");
+                : (out.fallbackUsed ? "Резервная классификация по границам"
+                : "Клетки отделены от цвета линий сетки");
         return out;
     }
 
@@ -876,77 +891,6 @@ public final class VisionCore {
         out.quality = (sorted[split] - sorted[split - 1])
                 / (out.lowStd + out.highStd * 0.25f + 2f);
         out.separated = true;
-        return out;
-    }
-
-    private static Cluster1D cluster1D(float[] values) {
-        Cluster1D out = new Cluster1D();
-        float low = Float.MAX_VALUE;
-        float high = -Float.MAX_VALUE;
-        for (float value : values) {
-            low = Math.min(low, value);
-            high = Math.max(high, value);
-        }
-        if (high - low < 0.001f) {
-            out.lowMean = out.highMean = low;
-            out.threshold = low + 1f;
-            return out;
-        }
-
-        boolean[] upper = new boolean[values.length];
-        for (int iteration = 0; iteration < 20; iteration++) {
-            float lowSum = 0f, highSum = 0f;
-            int lowCount = 0, highCount = 0;
-            for (int i = 0; i < values.length; i++) {
-                upper[i] = Math.abs(values[i] - high) < Math.abs(values[i] - low);
-                if (upper[i]) {
-                    highSum += values[i];
-                    highCount++;
-                } else {
-                    lowSum += values[i];
-                    lowCount++;
-                }
-            }
-            if (lowCount == 0 || highCount == 0) break;
-            float nextLow = lowSum / lowCount;
-            float nextHigh = highSum / highCount;
-            if (Math.abs(nextLow - low) + Math.abs(nextHigh - high) < 0.01f) {
-                low = nextLow;
-                high = nextHigh;
-                break;
-            }
-            low = nextLow;
-            high = nextHigh;
-        }
-        if (low > high) {
-            float swap = low;
-            low = high;
-            high = swap;
-        }
-
-        float lowSq = 0f, highSq = 0f;
-        int lowCount = 0, highCount = 0;
-        for (float value : values) {
-            if (Math.abs(value - high) < Math.abs(value - low)) {
-                float d = value - high;
-                highSq += d * d;
-                highCount++;
-            } else {
-                float d = value - low;
-                lowSq += d * d;
-                lowCount++;
-            }
-        }
-        out.lowMean = low;
-        out.highMean = high;
-        out.lowStd = lowCount > 0 ? (float) Math.sqrt(lowSq / lowCount) : 0f;
-        out.highStd = highCount > 0 ? (float) Math.sqrt(highSq / highCount) : 0f;
-        float difference = high - low;
-        float required = Math.max(4f, out.lowStd * 3.2f + 2f);
-        out.separated = lowCount > 0 && highCount > 0 && difference >= required;
-        out.threshold = Math.min((low + high) * 0.5f,
-                low + Math.max(2.8f, out.lowStd * 3f + 1.5f));
-        out.quality = difference / (out.lowStd + out.highStd + 5f);
         return out;
     }
 
