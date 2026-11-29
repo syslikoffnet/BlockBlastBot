@@ -11,3 +11,6 @@ local.properties
 
 # Temporary visual research fixtures
 image-search/
+
+# offline harness build output
+harness/out/
