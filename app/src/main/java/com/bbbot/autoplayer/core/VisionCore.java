@@ -3,6 +3,7 @@ package com.bbbot.autoplayer.core;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Pixel-only, theme-independent vision core.
@@ -269,16 +270,14 @@ public final class VisionCore {
         float[] confidences = new float[evidence.length];
         if (allEmpty) {
             out.threshold = colourMedian + Math.max(4.5f, colourMad * 7f + 1.5f);
-            Arrays.fill(confidences, 0.98f);
+            Arrays.fill(confidences, 1.00f);
         } else if (chosen != null && chosen.separated) {
             out.threshold = chosen.threshold;
-            // Keep the confidence scale tied to the actual split width: a
-            // narrow-but-clean boundary (two fill colours close to the empty
-            // cluster) must not read as uncertainty for cells that sit right
-            // on their own side of it.
-            float marginScale = Math.max(2f,
-                    Math.min((chosen.highMean - chosen.lowMean) * 0.18f,
-                            Math.max(4f, chosen.gap * 0.6f)));
+            // The nearest cell sits half a gap away from the threshold (no
+            // data exists inside the split), so scaling by gap/2 gives every
+            // cell a margin of at least 1 — classification uncertainty beyond
+            // that is already carried by the cluster-quality term.
+            float marginScale = Math.max(2f, chosen.gap * 0.5f);
             for (int i = 0; i < classifier.length; i++) {
                 boolean filled = classifier[i] > chosen.threshold;
                 int row = i / BOARD_SIZE;
@@ -306,8 +305,23 @@ public final class VisionCore {
         float[] sortedConfidence = confidences.clone();
         Arrays.sort(sortedConfidence);
         float robustCellConfidence = percentileSorted(sortedConfidence, 0.10f);
-        float clusterConfidence = allEmpty ? 0.98f
+        float clusterConfidence = allEmpty ? 1.00f
                 : clamp01(0.58f + chosen.quality * 0.32f);
+        if (Boolean.getBoolean("bbb.debugBoard")) {
+            StringBuilder low = new StringBuilder();
+            for (int i = 0; i < 12; i++) {
+                low.append(' ').append(String.format(Locale.US, "%.2f", sortedConfidence[i]));
+            }
+            System.out.printf(Locale.US,
+                    "BOARDDBG allEmpty=%b robust=%.3f cluster=%.3f quality=%.3f gap=%.1f"
+                            + " lowMean=%.1f highMean=%.1f confs=%s%n",
+                    allEmpty, robustCellConfidence, clusterConfidence,
+                    allEmpty ? -1f : chosen.quality,
+                    allEmpty ? -1f : chosen.gap,
+                    allEmpty ? -1f : chosen.lowMean,
+                    allEmpty ? -1f : chosen.highMean,
+                    low);
+        }
         out.confidence = Math.min(robustCellConfidence, clusterConfidence);
         if (out.fallbackUsed) out.confidence = Math.min(out.confidence, 0.80f);
 
@@ -411,7 +425,7 @@ public final class VisionCore {
         boolean confidentEmpty = scope.maximumSignal <= emptyLimit;
         if (candidates.isEmpty()) {
             out.exists = false;
-            out.confidence = confidentEmpty ? 0.98f : 0.42f;
+            out.confidence = confidentEmpty ? 1.00f : 0.42f;
             out.reason = confidentEmpty
                     ? "Слот уверенно пуст" : "Неоднозначный шум в слоте";
             if (scope.clippedArea) {
@@ -482,7 +496,7 @@ public final class VisionCore {
         // that touch the piece would contaminate it.
         if (best.positiveFloor <= emptyLimit) {
             out.exists = false;
-            out.confidence = confidentEmpty ? 0.98f : 0.45f;
+            out.confidence = confidentEmpty ? 1.00f : 0.45f;
             out.reason = confidentEmpty
                     ? "Слот уверенно пуст" : "Сигнал слабее порога пустого слота";
             if (scope.clippedArea) {
@@ -491,6 +505,8 @@ public final class VisionCore {
             }
             return out;
         }
+
+        centreLattice(frame, background, best, scope);
 
         float separationQuality = best.separation / (best.noise + 8f);
         // Saturates at 1.00 for a library-known, connected shape whose cells
@@ -538,6 +554,110 @@ public final class VisionCore {
         // floor), so an 85 ceiling cannot swallow a piece.
         return Math.max(85f,
                 background.spread + Math.max(8f, background.spread * 0.5f + 4f));
+    }
+
+    /**
+     * Nudges the winning lattice so its ring probes fall on the tray. A
+     * window can win with every claimed cell reading as piece colour even
+     * when the lattice sits a fraction of a pitch off-centre — the
+     * separation score cannot see that, but the ring then touches the piece
+     * edge and the anchor cell lands off-centre for placement. The shift is
+     * applied only when the ring/coverage objective clearly improves.
+     */
+    private static void centreLattice(PixelFrame frame, BackgroundModel background,
+                                      PieceCandidate best, SearchScope scope) {
+        float origin = latticeObjective(frame, background, best, 0f, 0f, scope);
+        float step = best.pitch / 8f;
+        float bestObjective = origin;
+        int bestDx = 0;
+        int bestDy = 0;
+        for (int ix = -4; ix <= 4; ix++) {
+            for (int iy = -4; iy <= 4; iy++) {
+                if (ix == 0 && iy == 0) continue;
+                float objective = latticeObjective(frame, background, best,
+                        ix * step, iy * step, scope);
+                if (objective > bestObjective) {
+                    bestObjective = objective;
+                    bestDx = ix;
+                    bestDy = iy;
+                }
+            }
+        }
+        if (Boolean.getBoolean("bbb.debugPieces")) {
+            System.out.printf("  CENTRE origin=%.1f best=%.1f d=(%d,%d) pitch=%.1f src=(%d,%d)%n",
+                    origin, bestObjective, bestDx, bestDy, best.pitch,
+                    best.sourceX, best.sourceY);
+        }
+        if (bestDx == 0 && bestDy == 0) return;
+        // Ignore sub-noise jitter: only a clear gain (a ring probe leaving
+        // the piece, or a claimed cell moving fully inside it) moves the
+        // reported anchor.
+        if (bestObjective < origin + 12f) return;
+        best.sourceX = Math.round(best.sourceX + bestDx * step);
+        best.sourceY = Math.round(best.sourceY + bestDy * step);
+    }
+
+    /**
+     * Coverage objective for a (possibly shifted) lattice: claimed cells want
+     * maximum distance from the slot background, while every other probe —
+     * the ring just outside the shape and interior cells the shape leaves
+     * empty — must sit on the tray. Piece colour under a non-claimed probe
+     * means the lattice is off-centre (too far) and is penalised exactly the
+     * way the placement checks treat it.
+     */
+    private static float latticeObjective(PixelFrame frame, BackgroundModel background,
+                                          PieceCandidate best, float dx, float dy,
+                                          SearchScope scope) {
+        int backgroundColour = background.colour;
+        float objective = 0f;
+        for (int row = -1; row <= best.rows; row++) {
+            for (int col = -1; col <= best.cols; col++) {
+                boolean corner = (row == -1 || row == best.rows)
+                        && (col == -1 || col == best.cols);
+                if (corner) continue;
+                boolean claimed = row >= 0 && row < best.rows
+                        && col >= 0 && col < best.cols
+                        && best.grid[row][col] == 1;
+                int cx = Math.round(best.sourceX + dx
+                        + (col - best.anchorCol) * best.pitch);
+                int cy = Math.round(best.sourceY + dy
+                        + (row - best.anchorRow) * best.pitch);
+                if (cx < 1 || cx >= frame.width - 1 || cy < 1 || cy >= frame.height - 1) {
+                    if (claimed) return Float.NEGATIVE_INFINITY;
+                    continue;
+                }
+                if (claimed && (cy < scope.containY0 || cy > scope.containY1)) {
+                    return Float.NEGATIVE_INFINITY;
+                }
+                float distance = meanDistance3x3(frame, cx, cy, backgroundColour);
+                if (claimed) {
+                    // Capped: once a claimed cell reads solidly as piece,
+                    // crawling deeper into the piece gains nothing — without
+                    // the cap the depth bonus outweighs abandoning another
+                    // cell of the shape.
+                    objective += Math.min(distance, 75f);
+                } else {
+                    // The threshold of 30 sits below the placement check's
+                    // "ring on piece" cut (48), so a probe merely grazing
+                    // the piece edge is already discouraging.
+                    objective -= Math.max(0f, distance - 30f) * 3f;
+                }
+            }
+        }
+        return objective;
+    }
+
+    private static float meanDistance3x3(PixelFrame frame, int cx, int cy, int backgroundColour) {
+        int red = 0, green = 0, blue = 0;
+        for (int offsetY = -1; offsetY <= 1; offsetY++) {
+            for (int offsetX = -1; offsetX <= 1; offsetX++) {
+                int sample = frame.get(cx + offsetX, cy + offsetY);
+                red += red(sample);
+                green += green(sample);
+                blue += blue(sample);
+            }
+        }
+        return colourDistance(rgb(red / 9, green / 9, blue / 9), backgroundColour);
     }
 
     /** Centre of the lattice that produced the candidate (for refinement). */
