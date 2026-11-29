@@ -4,9 +4,10 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-import java.awt.image.BufferedImage;
+import java.io.DataInputStream;
 import java.io.IOException;
-import javax.imageio.ImageIO;
+import java.io.InputStream;
+import java.util.zip.GZIPInputStream;
 
 import org.junit.Test;
 
@@ -55,13 +56,31 @@ public class RealBoardRegressionTest {
             ".......#",
     };
 
+    /**
+     * Reads a palette-packed frame: gzip([width:4][height:4][128*RGB palette][pixel indices]).
+     * Android unit tests have no java.awt/ImageIO, and a palette snapshot keeps
+     * the exact pixels the offline calibration was run against.
+     */
     private static VisionCore.PixelFrame load(String resource) throws IOException {
-        BufferedImage image = ImageIO.read(
-                RealBoardRegressionTest.class.getResourceAsStream(resource));
-        int width = image.getWidth();
-        int height = image.getHeight();
-        int[] pixels = image.getRGB(0, 0, width, height, null, 0, width);
-        return new VisionCore.PixelFrame(pixels, width, height);
+        try (InputStream raw = RealBoardRegressionTest.class.getResourceAsStream(resource)) {
+            try (DataInputStream in = new DataInputStream(new GZIPInputStream(raw))) {
+                int width = in.readInt();
+                int height = in.readInt();
+                byte[] palette = new byte[128 * 3];
+                in.readFully(palette);
+                byte[] indices = new byte[width * height];
+                in.readFully(indices);
+                int[] pixels = new int[width * height];
+                for (int i = 0; i < pixels.length; i++) {
+                    int p = indices[i] & 0xFF;
+                    pixels[i] = 0xFF000000
+                            | ((palette[3 * p] & 0xFF) << 16)
+                            | ((palette[3 * p + 1] & 0xFF) << 8)
+                            | (palette[3 * p + 2] & 0xFF);
+                }
+                return new VisionCore.PixelFrame(pixels, width, height);
+            }
+        }
     }
 
     private static BoardGeometry fullFrameGeometry(VisionCore.PixelFrame frame) {
@@ -94,8 +113,8 @@ public class RealBoardRegressionTest {
 
     @Test
     public void detectorFindsGeometryOnEveryRealSkin() throws IOException {
-        String[] resources = {"/realboard/multicolor.jpg", "/realboard/wood_orange.jpg",
-                "/realboard/blue_green.jpg"};
+        String[] resources = {"/realboard/multicolor.pal.gz", "/realboard/wood_orange.pal.gz",
+                "/realboard/blue_green.pal.gz"};
         for (String resource : resources) {
             VisionCore.PixelFrame frame = load(resource);
             BoardGeometryDetector.Detection d =
@@ -112,7 +131,7 @@ public class RealBoardRegressionTest {
 
     @Test
     public void readsMulticolorWoodFrameCellByCell() throws IOException {
-        VisionCore.PixelFrame frame = load("/realboard/multicolor.jpg");
+        VisionCore.PixelFrame frame = load("/realboard/multicolor.pal.gz");
         VisionCore.BoardDetection board = VisionCore.detectBoard(frame, fullFrameGeometry(frame));
         assertCells(MULTICOLOR, board);
         // The frame was captured while completed lines were still on screen;
@@ -123,7 +142,7 @@ public class RealBoardRegressionTest {
 
     @Test
     public void readsPurpleOrangeWoodFrameCellByCell() throws IOException {
-        VisionCore.PixelFrame frame = load("/realboard/wood_orange.jpg");
+        VisionCore.PixelFrame frame = load("/realboard/wood_orange.pal.gz");
         VisionCore.BoardDetection board = VisionCore.detectBoard(frame, fullFrameGeometry(frame));
         assertCells(WOOD_ORANGE, board);
         assertEquals("На стабильном кадре обнаружена неочищенная полная линия", board.reason);
@@ -132,7 +151,7 @@ public class RealBoardRegressionTest {
 
     @Test
     public void readsBlueThemeFrameWithHighConfidence() throws IOException {
-        VisionCore.PixelFrame frame = load("/realboard/blue_green.jpg");
+        VisionCore.PixelFrame frame = load("/realboard/blue_green.pal.gz");
         VisionCore.BoardDetection board = VisionCore.detectBoard(frame, fullFrameGeometry(frame));
         assertCells(BLUE_GREEN, board);
         assertTrue("must be playable, reason=" + board.reason, board.valid);
