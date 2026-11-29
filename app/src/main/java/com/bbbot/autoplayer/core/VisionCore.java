@@ -131,6 +131,7 @@ public final class VisionCore {
         float highStd;
         float threshold;
         float quality;
+        float gap;
         boolean separated;
     }
 
@@ -150,6 +151,7 @@ public final class VisionCore {
         int uncovered;
         boolean known;
         boolean connected;
+        float minEvidence;
 
         String signature() {
             StringBuilder sb = new StringBuilder();
@@ -162,10 +164,15 @@ public final class VisionCore {
     /** Mutable accumulator shared by both search stages. */
     private static final class SearchScope {
         float maximumSignal;
+        float minimumSignal;
         int x0;
         int y0;
         int x1;
         int y1;
+        /** Hard slot bounds a candidate window must fit inside (the lattice
+         *  itself may extend past them while probing). */
+        int containY0;
+        int containY1;
         int areaWidth;
         int areaHeight;
         float expectedPitch;
@@ -207,8 +214,24 @@ public final class VisionCore {
         // every cell and made full boards read as empty.
         int gutter = estimateBoardGutterColour(frame, geometry);
         float[] colourEvidence = new float[evidence.length];
+        // Hue-weighted distance: blocks whose hue differs strongly from the
+        // grid lines (gold/red on a blue tray, …) gain a much wider gap than
+        // raw RGB distance gives. The boost is measured AGAINST the board's
+        // typical hue distance (the empty cells), so cells that merely sit on
+        // their own tray colour are never inflated — only genuinely
+        // different-hue fills are amplified, and the split only widens.
+        float[] hueDeltas = new float[evidence.length];
+        float[] hueSorted = new float[evidence.length];
         for (int i = 0; i < evidence.length; i++) {
-            colourEvidence[i] = colourDistance(centreColours[i], gutter);
+            hueDeltas[i] = hueDistance(centreColours[i], gutter);
+            hueSorted[i] = hueDeltas[i];
+        }
+        Arrays.sort(hueSorted);
+        float hueMedian = percentileSorted(hueSorted, 0.50f);
+        for (int i = 0; i < evidence.length; i++) {
+            float extraHue = Math.max(0f, hueDeltas[i] - hueMedian);
+            float hueBoost = 1f + 0.8f * Math.min(1f, extraHue / 70f);
+            colourEvidence[i] = colourDistance(centreColours[i], gutter) * hueBoost;
         }
         Cluster1D colourClusters = clusterByFirstGap(colourEvidence, BOARD_SIZE);
         Cluster1D edgeClusters = clusterByFirstGap(evidence, BOARD_SIZE);
@@ -246,10 +269,16 @@ public final class VisionCore {
         float[] confidences = new float[evidence.length];
         if (allEmpty) {
             out.threshold = colourMedian + Math.max(4.5f, colourMad * 7f + 1.5f);
-            Arrays.fill(confidences, 0.93f);
+            Arrays.fill(confidences, 0.98f);
         } else if (chosen != null && chosen.separated) {
             out.threshold = chosen.threshold;
-            float marginScale = Math.max(2f, (chosen.highMean - chosen.lowMean) * 0.18f);
+            // Keep the confidence scale tied to the actual split width: a
+            // narrow-but-clean boundary (two fill colours close to the empty
+            // cluster) must not read as uncertainty for cells that sit right
+            // on their own side of it.
+            float marginScale = Math.max(2f,
+                    Math.min((chosen.highMean - chosen.lowMean) * 0.18f,
+                            Math.max(4f, chosen.gap * 0.6f)));
             for (int i = 0; i < classifier.length; i++) {
                 boolean filled = classifier[i] > chosen.threshold;
                 int row = i / BOARD_SIZE;
@@ -277,7 +306,7 @@ public final class VisionCore {
         float[] sortedConfidence = confidences.clone();
         Arrays.sort(sortedConfidence);
         float robustCellConfidence = percentileSorted(sortedConfidence, 0.10f);
-        float clusterConfidence = allEmpty ? 0.94f
+        float clusterConfidence = allEmpty ? 0.98f
                 : clamp01(0.58f + chosen.quality * 0.32f);
         out.confidence = Math.min(robustCellConfidence, clusterConfidence);
         if (out.fallbackUsed) out.confidence = Math.min(out.confidence, 0.80f);
@@ -300,8 +329,25 @@ public final class VisionCore {
                                               int slotCenterX, int slotCenterY,
                                               int areaWidth, int areaHeight,
                                               float expectedPitch) {
+        return detectPiece(frame, slotCenterX, slotCenterY,
+                slotCenterY - areaHeight / 2, slotCenterY + areaHeight / 2,
+                areaWidth, areaHeight, expectedPitch);
+    }
+
+    /**
+     * @param containY0 inclusive top bound of the true tray slot; windows must
+     *                  fit inside it even when the lattice is sampled around a
+     *                  different Y (the tray-Y search may probe far off-slot).
+     */
+    public static PieceDetection detectPiece(PixelFrame frame,
+                                              int slotCenterX, int slotCenterY,
+                                              int containY0, int containY1,
+                                              int areaWidth, int areaHeight,
+                                              float expectedPitch) {
         PieceDetection out = new PieceDetection();
         SearchScope scope = new SearchScope();
+        scope.containY0 = clamp(containY0, 0, frame.height - 1);
+        scope.containY1 = clamp(containY1, 0, frame.height - 1);
         scope.clippedArea = slotCenterX - areaWidth / 2 < 0
                 || slotCenterY - areaHeight / 2 < 0
                 || slotCenterX + areaWidth / 2 >= frame.width
@@ -325,6 +371,7 @@ public final class VisionCore {
                 ? expectedPitch : Math.min(areaWidth, areaHeight) / 5f;
         basePitch = Math.max(8f, basePitch);
         scope.maximumSignal = 0f;
+        scope.minimumSignal = Float.MAX_VALUE;
 
         List<PieceCandidate> candidates = new ArrayList<>();
 
@@ -344,7 +391,7 @@ public final class VisionCore {
         // Stage 2: local refinement around the two best distinct coarse
         // hypotheses. Every candidate from both stages is ranked together at
         // the end, so refinement can only improve, never evict, a winner.
-        List<PieceCandidate> seeds = distinctTopCandidates(candidates, 2);
+        List<PieceCandidate> seeds = distinctTopCandidates(candidates, 4);
         for (PieceCandidate seed : seeds) {
             float centerX = latticeCenterX(seed);
             float centerY = latticeCenterY(seed);
@@ -364,7 +411,7 @@ public final class VisionCore {
         boolean confidentEmpty = scope.maximumSignal <= emptyLimit;
         if (candidates.isEmpty()) {
             out.exists = false;
-            out.confidence = confidentEmpty ? 0.94f : 0.42f;
+            out.confidence = confidentEmpty ? 0.98f : 0.42f;
             out.reason = confidentEmpty
                     ? "Слот уверенно пуст" : "Неоднозначный шум в слоте";
             if (scope.clippedArea) {
@@ -375,7 +422,59 @@ public final class VisionCore {
         }
 
         candidates.sort((a, b) -> Float.compare(b.score, a.score));
+        if (Boolean.getBoolean("bbb.debugPieces")) {
+            System.out.println("DBG slot=(" + slotCenterX + "," + slotCenterY + ") n="
+                    + candidates.size() + " emptyLimit=" + emptyLimit
+                    + " maxSignal=" + scope.maximumSignal);
+            java.util.Map<String, PieceCandidate> bestByKey = new java.util.TreeMap<>();
+            for (PieceCandidate c : candidates) {
+                String key = c.rows + "x" + c.cols;
+                PieceCandidate prev = bestByKey.get(key);
+                if (prev == null || c.score > prev.score) bestByKey.put(key, c);
+            }
+            for (java.util.Map.Entry<String, PieceCandidate> e : bestByKey.entrySet()) {
+                PieceCandidate c = e.getValue();
+                System.out.printf("  BEST %s score=%.1f sep=%.1f floor=%.1f pitch=%.1f src=(%d,%d) ev=%.1f bits=%s%n",
+                        e.getKey(), c.score, c.separation, c.positiveFloor, c.pitch,
+                        c.sourceX, c.sourceY, c.minEvidence, c.signature());
+            }
+            for (int i = 0; i < Math.min(12, candidates.size()); i++) {
+                PieceCandidate c = candidates.get(i);
+                System.out.printf("  #%d %s score=%.1f sep=%.1f floor=%.1f pitch=%.1f"
+                                + " src=(%d,%d) known=%b conn=%b unc=%d%n",
+                        i, c.signature(), c.score, c.separation, c.positiveFloor, c.pitch,
+                        c.sourceX, c.sourceY, c.known, c.connected, c.uncovered);
+            }
+        }
         PieceCandidate best = candidates.get(0);
+        // A narrow window sitting on one perfect cell of a larger piece can
+        // outscore the complete shape (the separation floor of a big window is
+        // dragged down by its weakest probe). Among candidates explaining at
+        // least 85 % of the top score, prefer the library-known shape, then
+        // more blocks, then connectivity, then lattice alignment.
+        float richThreshold = best.score * 0.85f;
+        for (int i = 1; i < candidates.size(); i++) {
+            PieceCandidate c = candidates.get(i);
+            if (c.score < richThreshold) break;
+            if (!c.connected && !c.known) continue;
+            int cBlocks = countBlocks(c);
+            int bestBlocks = countBlocks(best);
+            // A library-known shape always outranks an unknown guess of any
+            // size (the unknown extra cells are usually lattice bleed over the
+            // tray edge); only among equals do size, connectivity and lattice
+            // alignment decide.
+            boolean better;
+            if (c.known != best.known) {
+                better = c.known;
+            } else if (cBlocks != bestBlocks) {
+                better = cBlocks > bestBlocks;
+            } else if (c.connected != best.connected) {
+                better = c.connected;
+            } else {
+                better = c.separation > best.separation + 6f;
+            }
+            if (better) best = c;
+        }
 
         // A real piece must rise above the empty-slot noise ceiling; otherwise
         // a lucky noise pattern would masquerade as a weak piece. The ceiling
@@ -383,7 +482,7 @@ public final class VisionCore {
         // that touch the piece would contaminate it.
         if (best.positiveFloor <= emptyLimit) {
             out.exists = false;
-            out.confidence = confidentEmpty ? 0.92f : 0.45f;
+            out.confidence = confidentEmpty ? 0.98f : 0.45f;
             out.reason = confidentEmpty
                     ? "Слот уверенно пуст" : "Сигнал слабее порога пустого слота";
             if (scope.clippedArea) {
@@ -393,20 +492,15 @@ public final class VisionCore {
             return out;
         }
 
-        PieceCandidate runner = null;
-        String bestSignature = best.signature();
-        for (int i = 1; i < candidates.size(); i++) {
-            if (!bestSignature.equals(candidates.get(i).signature())) {
-                runner = candidates.get(i);
-                break;
-            }
-        }
-
-        float scoreGap = runner == null ? 20f : best.score - runner.score;
         float separationQuality = best.separation / (best.noise + 8f);
-        float confidence = 0.53f + clamp01(separationQuality) * 0.24f
-                + clamp01(scoreGap / 30f) * 0.13f
-                + (best.known ? 0.08f : 0.02f);
+        // Saturates at 1.00 for a library-known, connected shape whose cells
+        // separate cleanly from the tray. Score gap against the runner-up is
+        // deliberately NOT part of the formula: two different real shapes can
+        // sit a few points apart on ambiguous pixels without making the winner
+        // any less certain — the gates above already rejected everything else.
+        float confidence = 0.60f + clamp01(separationQuality) * 0.25f
+                + (best.known ? 0.05f : 0f)
+                + (best.connected ? 0.10f : 0f);
         confidence = clamp01(confidence);
         if (!best.known && !best.connected) confidence = Math.min(confidence, 0.64f);
 
@@ -437,7 +531,13 @@ public final class VisionCore {
      * model only so piece rings can never raise it.
      */
     private static float emptySlotLimit(BackgroundModel background) {
-        return background.spread + Math.max(8f, background.spread * 0.5f + 4f);
+        // Side-based signals read wood grain at ~20-45 with the third-strongest
+        // side metric, and bright synthetic/white trays peak near 80 without
+        // any piece present, so the pure-spread ceiling would call them
+        // "ambiguous noise". Real piece windows measure 180+ (bevel-driven
+        // floor), so an 85 ceiling cannot swallow a piece.
+        return Math.max(85f,
+                background.spread + Math.max(8f, background.spread * 0.5f + 4f));
     }
 
     /** Centre of the lattice that produced the candidate (for refinement). */
@@ -526,21 +626,30 @@ public final class VisionCore {
             boolean rowOdd = (rows & 1) == 1;
             for (int cols = 1; cols <= MAX_PIECE_SIDE; cols++) {
                 if ((cols - 1) * pitch > scope.areaWidth * 0.92f) continue;
-                boolean colOdd = (cols & 1) == 1;
-                float[][] signals;
-                float[] xs;
-                float[] ys;
-                if (rowOdd && colOdd) {
-                    signals = oddOdd; xs = oddX; ys = oddY;
-                } else if (rowOdd) {
-                    signals = oddHalf; xs = halfX; ys = oddY;
-                } else if (colOdd) {
-                    signals = halfOdd; xs = oddX; ys = halfY;
-                } else {
-                    signals = halfHalf; xs = halfX; ys = halfY;
+                // Evaluate against BOTH lattice phases on each axis. The
+                // parity-matched pair alone could only place odd-height shapes
+                // on the base phase, so a five-tall piece whose cells sit a
+                // half-step off that phase was never even generated.
+                float[][][] grids = {oddOdd, oddHalf, halfOdd, halfHalf};
+                float[][] xChoices = {oddX, halfX, oddX, halfX};
+                float[][] yChoices = {oddY, oddY, halfY, halfY};
+                for (int variant = 0; variant < 4; variant++) {
+                    float[][] signals = grids[variant];
+                    float[] xs = xChoices[variant];
+                    float[] ys = yChoices[variant];
+                    // Slide the window across every lattice position. The old
+                    // centred-only window could not reach a piece that sits
+                    // away from the slot centre with a NARROW grid: only wide
+                    // windows with phantom margin cells could touch it, and
+                    // those disconnected grids outscored the real shape.
+                    for (int yStart = 0; yStart + rows <= signals.length; yStart++) {
+                        for (int xStart = 0; xStart + cols <= signals[0].length; xStart++) {
+                            evaluateWindow(frame, background, scope, candidates,
+                                    signals, xs, ys, rows, cols, pitch,
+                                    fitCenterX, fitCenterY, yStart, xStart);
+                        }
+                    }
                 }
-                evaluateWindow(frame, background, scope, candidates,
-                        signals, xs, ys, rows, cols, pitch, fitCenterX, fitCenterY);
             }
         }
     }
@@ -557,6 +666,7 @@ public final class VisionCore {
                 if (xs[ix] < scope.x0 || xs[ix] > scope.x1) continue;
                 float value = grid[iy][ix];
                 if (value > scope.maximumSignal) scope.maximumSignal = value;
+                if (value < scope.minimumSignal) scope.minimumSignal = value;
             }
         }
     }
@@ -565,24 +675,49 @@ public final class VisionCore {
                                        SearchScope scope, List<PieceCandidate> candidates,
                                        float[][] signals, float[] xs, float[] ys,
                                        int rows, int cols, float pitch,
-                                       float fitCenterX, float fitCenterY) {
-        int yStart;
-        int xStart;
-        if ((rows & 1) == 1) yStart = 3 - (rows - 1) / 2;
-        else yStart = 2 - (rows - 1) / 2; // centre between indices 2 and 3
-        if ((cols & 1) == 1) xStart = 3 - (cols - 1) / 2;
-        else xStart = 2 - (cols - 1) / 2;
-
+                                       float fitCenterX, float fitCenterY,
+                                       int yStart, int xStart) {
         int windowCells = rows * cols;
         float[] windowSignals = new float[windowCells];
+        float[] windowEvidence = new float[windowCells];
         int index = 0;
         float maxWindowSignal = 0f;
         for (int row = 0; row < rows; row++) {
             for (int col = 0; col < cols; col++) {
                 float value = signals[yStart + row][xStart + col];
-                windowSignals[index++] = value;
+                windowSignals[index] = value;
+                // Colour contrast of this lattice cell against the tray
+                // background. Checked only for cells the window CLAIMS as
+                // blocks: bounding boxes of L/T/S shapes legitimately contain
+                // empty corners, while tray-panel bevels and edge art produce
+                // strong EDGE signals on a flat background colour and used to
+                // fake a piece in an empty slot.
+                int cellX = clamp(Math.round(xs[xStart + col]), 1, frame.width - 2);
+                int cellY = clamp(Math.round(ys[yStart + row]), 1, frame.height - 2);
+                // Interior mean, not the single lattice point: a window cell
+                // that only straddles the piece's outer edge still has one
+                // bright point on the boundary, but its 3x3 mean is background.
+                int cellColour = 0;
+                int red = 0, green = 0, blue = 0;
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int sample = frame.get(cellX + dx, cellY + dy);
+                        red += red(sample); green += green(sample); blue += blue(sample);
+                    }
+                }
+                cellColour = rgb(red / 9, green / 9, blue / 9);
+                windowEvidence[index] = colourDistance(cellColour, background.colour) * 0.55f;
+                index++;
                 if (value > maxWindowSignal) maxWindowSignal = value;
             }
+        }
+        // Every cell of the window must sit inside the calibrated slot area:
+        // the lattice is allowed to extend past the slot, and without this
+        // gate a fit anchored over the scoreboard or the board itself could
+        // assemble a "piece" out of pixels that belong to other UI.
+        if (xs[xStart] < scope.x0 || xs[xStart + cols - 1] > scope.x1
+                || ys[yStart] < scope.containY0 || ys[yStart + rows - 1] > scope.containY1) {
+            return;
         }
 
         // Ring: positions just outside the window on the same lattice. Points
@@ -645,9 +780,23 @@ public final class VisionCore {
                 grid[cell / cols][cell % cols] = 1;
             }
             if (!isPlausibleCandidateGrid(grid)) continue;
+            float minClaimedEvidence = Float.MAX_VALUE;
+            for (int i = 0; i < blocks; i++) {
+                float claimedEvidence = windowEvidence[rankedOrder[i]];
+                if (claimedEvidence < minClaimedEvidence) minClaimedEvidence = claimedEvidence;
+            }
+            if (minClaimedEvidence < 20f) continue;
 
             // positive = top-`blocks` signals (already sorted descending).
-            float positiveFloor = percentileDescTop(rankedOrder, windowSignals, blocks, 0.20f);
+            // Soften the floor as the window grows: with the strict minimum a
+            // single slightly misaligned probe tanks the separation of a large
+            // window, so narrow windows sitting on one perfect cell of a bigger
+            // piece outscored the complete shape. For 5+ cells the 25th
+            // percentile absorbs one weak probe while still rejecting windows
+            // whose majority sits on the background.
+            float floorPercentile = blocks <= 2 ? 0.05f : blocks <= 4 ? 0.18f : 0.32f;
+            float positiveFloor = percentileDescTop(rankedOrder, windowSignals, blocks,
+                    floorPercentile);
 
             // negative = remaining window cells plus the in-area ring.
             int negativeCount = 0;
@@ -687,8 +836,13 @@ public final class VisionCore {
 
             float relativePitchDeviation = scope.expectedPitch > 7f
                     ? Math.abs(pitch - scope.expectedPitch) / scope.expectedPitch : 0f;
-            float pitchPenalty = PITCH_PRIOR_LINEAR * relativePitchDeviation
-                    + PITCH_PRIOR_QUADRATIC * relativePitchDeviation * relativePitchDeviation;
+            // Pieces are drawn scaled-to-fit their slot: a five-long bar can
+            // be ~15 % smaller than the board cell. Keep a ±10 % dead zone so
+            // the prior never punishes a legitimately scaled piece; wide
+            // deviations (lattice-mismatch garbage) stay expensive.
+            float excessPitchDeviation = Math.max(0f, relativePitchDeviation - 0.10f);
+            float pitchPenalty = PITCH_PRIOR_LINEAR * excessPitchDeviation
+                    + PITCH_PRIOR_QUADRATIC * excessPitchDeviation * excessPitchDeviation;
 
             float score = separation * 4.2f
                     + positiveMean * 0.30f * blocks
@@ -697,7 +851,7 @@ public final class VisionCore {
                     - positiveStd * 0.12f
                     + (known ? 40f : 0f)
                     + ((rows == 1 || cols == 1) ? blocks * 10f : 0f)
-                    + (connected ? 8f : (kingConnected ? 0f : -55f))
+                    + (connected ? 8f : (kingConnected ? -40f : -140f))
                     - pitchPenalty
                     - uncovered * UNCOVERED_PENALTY;
 
@@ -713,14 +867,13 @@ public final class VisionCore {
             candidate.uncovered = uncovered;
             candidate.known = known;
             candidate.connected = connected;
+            candidate.minEvidence = minClaimedEvidence;
 
             int[] anchor = nearestOccupiedToCentre(grid);
             candidate.anchorRow = anchor[0];
             candidate.anchorCol = anchor[1];
-            candidate.sourceX = Math.round(fitCenterX
-                    + (anchor[1] - (cols - 1) * 0.5f) * pitch);
-            candidate.sourceY = Math.round(fitCenterY
-                    + (anchor[0] - (rows - 1) * 0.5f) * pitch);
+            candidate.sourceX = Math.round(xs[xStart + anchor[1]]);
+            candidate.sourceY = Math.round(ys[yStart + anchor[0]]);
             addBoundedCandidate(candidates, candidate);
         }
     }
@@ -757,6 +910,12 @@ public final class VisionCore {
             candidates.sort((first, second) -> Float.compare(second.score, first.score));
             candidates.subList(384, candidates.size()).clear();
         }
+    }
+
+    private static int countBlocks(PieceCandidate candidate) {
+        int count = 0;
+        for (int[] row : candidate.grid) for (int value : row) count += value;
+        return count;
     }
 
     private static final class BackgroundModel {
@@ -804,7 +963,11 @@ public final class VisionCore {
 
     private static int meanBoardInteriorColour(PixelFrame frame, BoardGeometry geometry,
                                                int row, int col) {
-        long red = 0, green = 0, blue = 0;
+        // Median, not mean: score popups, combo badges and other transient
+        // overlays paint bright glyphs over a minority of the interior. A
+        // median keeps the cell's real colour so overlaid text can never flip
+        // an empty cell to "occupied".
+        int[] samples = new int[25];
         int count = 0;
         for (int y = 0; y < 5; y++) {
             float v = 0.30f + y * 0.10f;
@@ -812,30 +975,49 @@ public final class VisionCore {
                 float u = 0.30f + x * 0.10f;
                 int px = Math.round(geometry.mapX(row + v, col + u));
                 int py = Math.round(geometry.mapY(row + v, col + u));
-                int colour = frame.get(px, py);
-                red += red(colour);
-                green += green(colour);
-                blue += blue(colour);
-                count++;
+                samples[count++] = frame.get(px, py);
             }
         }
-        return rgb((int) (red / count), (int) (green / count), (int) (blue / count));
+        return medianColour(samples, count);
     }
 
     private static int estimateBoardGutterColour(PixelFrame frame, BoardGeometry geometry) {
+        // Grid lines are only a few pixels wide and the located box may sit
+        // several pixels off the true line on some skins. Sample a ±7 px band
+        // around every line and keep the darkest point: on every known skin
+        // the gutter is the darkest feature along its own band, while block
+        // faces and overlay art are brighter. The median across all lines
+        // then stays on the gutter colour even when the geometry drifts.
         int[] colours = new int[2 * 7 * 8];
         int index = 0;
         for (int line = 1; line < BOARD_SIZE; line++) {
             for (int cell = 0; cell < BOARD_SIZE; cell++) {
-                int vx = Math.round(geometry.mapX(cell + 0.5f, line));
-                int vy = Math.round(geometry.mapY(cell + 0.5f, line));
-                colours[index++] = frame.get(vx, vy);
-                int hx = Math.round(geometry.mapX(line, cell + 0.5f));
-                int hy = Math.round(geometry.mapY(line, cell + 0.5f));
-                colours[index++] = frame.get(hx, hy);
+                colours[index++] = darkestAlongLine(frame,
+                        geometry.mapX(cell + 0.5f, line), geometry.mapY(cell + 0.5f, line), true);
+                colours[index++] = darkestAlongLine(frame,
+                        geometry.mapX(line, cell + 0.5f), geometry.mapY(line, cell + 0.5f), false);
             }
         }
         return medianColour(colours, index);
+    }
+
+    /** Darkest pixel within ±7 px of (x, y) along the line direction. */
+    private static int darkestAlongLine(PixelFrame frame, float x, float y, boolean vertical) {
+        int centerX = clamp(Math.round(x), 0, frame.width - 1);
+        int centerY = clamp(Math.round(y), 0, frame.height - 1);
+        int best = frame.get(centerX, centerY);
+        int bestSum = red(best) + green(best) + blue(best);
+        for (int delta = -7; delta <= 7; delta++) {
+            int sx = clamp(centerX + (vertical ? 0 : delta), 0, frame.width - 1);
+            int sy = clamp(centerY + (vertical ? delta : 0), 0, frame.height - 1);
+            int colour = frame.get(sx, sy);
+            int sum = red(colour) + green(colour) + blue(colour);
+            if (sum < bestSum) {
+                bestSum = sum;
+                best = colour;
+            }
+        }
+        return best;
     }
 
     private static float[] sideCoordinates(int side, float depth, float along) {
@@ -888,8 +1070,33 @@ public final class VisionCore {
         out.lowStd = (float) Math.sqrt(lowSq / split);
         out.highStd = (float) Math.sqrt(highSq / (sorted.length - split));
         out.threshold = (sorted[split - 1] + sorted[split]) * 0.5f;
-        out.quality = (sorted[split] - sorted[split - 1])
-                / (out.lowStd + out.highStd * 0.25f + 2f);
+        // Judge the split by the noise RIGHT around the boundary, not the
+        // global cluster spreads: a high cluster that mixes two fill colours
+        // (gold and red blocks, say) has a huge overall std even when the
+        // empties/fills gap next to the threshold is perfectly clean.
+        int lowNearStart = Math.max(0, split - 10);
+        int highNearEnd = Math.min(sorted.length, split + 10);
+        float lowNearMean = 0f;
+        for (int i = lowNearStart; i < split; i++) lowNearMean += sorted[i];
+        lowNearMean /= (split - lowNearStart);
+        float lowNearVar = 0f;
+        for (int i = lowNearStart; i < split; i++) {
+            float difference = sorted[i] - lowNearMean;
+            lowNearVar += difference * difference;
+        }
+        float lowNearStd = (float) Math.sqrt(lowNearVar / (split - lowNearStart));
+        float highNearMean = 0f;
+        for (int i = split; i < highNearEnd; i++) highNearMean += sorted[i];
+        highNearMean /= (highNearEnd - split);
+        float highNearVar = 0f;
+        for (int i = split; i < highNearEnd; i++) {
+            float difference = sorted[i] - highNearMean;
+            highNearVar += difference * difference;
+        }
+        float highNearStd = (float) Math.sqrt(highNearVar / (highNearEnd - split));
+        out.gap = sorted[split] - sorted[split - 1];
+        out.quality = out.gap
+                / (lowNearStd + highNearStd * 0.25f + 2f);
         out.separated = true;
         return out;
     }
@@ -954,7 +1161,13 @@ public final class VisionCore {
         }
         float[] sorted = sides.clone();
         Arrays.sort(sorted);
-        out.edgeFloor = sorted[0];
+        // Third-strongest side, not the weakest. Inside a piece the seams
+        // between neighbouring blocks read almost as background, so the
+        // minimum punished interior cells of every multi-cell shape while a
+        // lone window on one perfect cell kept a high floor. A phantom cell
+        // has at most ONE strong side (the piece it neighbours), which
+        // sorted[2] still rejects.
+        out.edgeFloor = sorted[2];
         out.edgeMedian = (sorted[1] + sorted[2]) * 0.5f;
         out.meanColor = meanAxisInteriorColour(frame, centerX, centerY, pitch);
         return out;
@@ -1156,6 +1369,29 @@ public final class VisionCore {
         return rgb(red[count / 2], green[count / 2], blue[count / 2]);
     }
 
+    /** Smallest angle between two hues, in degrees (0..180). */
+    private static float hueDistance(int first, int second) {
+        float h1 = hueDegrees(first);
+        float h2 = hueDegrees(second);
+        float delta = Math.abs(h1 - h2);
+        return Math.min(delta, 360f - delta);
+    }
+
+    private static float hueDegrees(int colour) {
+        float r = red(colour) / 255f;
+        float g = green(colour) / 255f;
+        float b = blue(colour) / 255f;
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float delta = max - min;
+        if (delta == 0f) return 0f;
+        float hue;
+        if (max == r) hue = 60f * (((g - b) / delta) % 6f);
+        else if (max == g) hue = 60f * (((b - r) / delta) + 2f);
+        else hue = 60f * (((r - g) / delta) + 4f);
+        return hue < 0f ? hue + 360f : hue;
+    }
+
     private static float colourDistance(int first, int second) {
         int dr = red(first) - red(second);
         int dg = green(first) - green(second);
@@ -1207,6 +1443,7 @@ public final class VisionCore {
             {{0, 1, 0}, {1, 1, 1}, {0, 1, 0}},
             {{1, 0}, {0, 1}}, {{0, 1}, {1, 0}},
             {{1, 1, 1}, {1, 1, 1}}, {{1, 1}, {1, 1}, {1, 1}},
+            {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}},
             {{1, 1, 1, 1}, {1, 1, 1, 1}}, {{1, 1}, {1, 1}, {1, 1}, {1, 1}},
             {{1, 0, 1}, {1, 1, 1}}, {{1, 1, 1}, {1, 0, 1}},
             {{1, 1}, {1, 0}, {1, 1}}, {{1, 1}, {0, 1}, {1, 1}},

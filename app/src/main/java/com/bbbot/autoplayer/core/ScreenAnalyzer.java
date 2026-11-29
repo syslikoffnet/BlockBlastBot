@@ -169,15 +169,30 @@ public class ScreenAnalyzer {
         int areaWidth = cal.pieceAreaW > 0 ? cal.pieceAreaW
                 : Math.round(geometry.averageCellSize() * 2.5f);
         int areaHeight = cal.pieceAreaH > 0 ? cal.pieceAreaH : areaWidth;
-        float expectedPitch = cal.pieceCellSize > 7 ? cal.pieceCellSize
+        // Only a validated calibration may supply the piece pitch; the shipped
+        // default (63 px at 1080p) is ~10 % off on real devices and the pitch
+        // prior then punished every candidate fitted to the true cell size.
+        float expectedPitch = cal.validationConfidence >= 0.5f && cal.pieceCellSize > 7
+                ? cal.pieceCellSize
                 : geometry.averageCellSize() * 0.48f;
 
         L("\n🧩 ФИГУРЫ:");
+        // Hard slot bounds from the calibrated tray row: the tray-Y search may
+        // probe several steps away, but a candidate must never assemble itself
+        // out of pixels belonging to the board or the scoreboard. The bottom is
+        // allowed to stretch: scaled-to-fit pieces (five-long bars) extend well
+        // below a piecesY that sits near the top of the tray, and clipping them
+        // there truncated every tall shape to its first cells. The top never
+        // reaches the board because it is clamped below the board's bottom edge.
+        int containY0 = Math.max(cal.piecesY - areaHeight / 2,
+                Math.round(geometry.maxY()) + 12);
+        int containY1 = cal.piecesY + areaHeight / 2
+                + Math.round(areaHeight * 0.45f);
         PieceBatch batch = detectPieceBatch(frame, cal.piecesY,
-                areaWidth, areaHeight, expectedPitch);
+                containY0, containY1, areaWidth, areaHeight, expectedPitch);
         if (batch.minimumConfidence < 0.66f) {
             PieceBatch refined = searchPieceTrayY(frame, batch, geometry,
-                    areaWidth, areaHeight, expectedPitch);
+                    containY0, containY1, areaWidth, areaHeight, expectedPitch);
             if (refined != null && refined.score > batch.score + 0.08f) {
                 int oldY = cal.piecesY;
                 cal.piecesY = refined.centerY;
@@ -211,13 +226,15 @@ public class ScreenAnalyzer {
     }
 
     private PieceBatch detectPieceBatch(VisionCore.PixelFrame frame, int centerY,
+                                        int containY0, int containY1,
                                         int areaWidth, int areaHeight, float expectedPitch) {
         PieceBatch batch = new PieceBatch();
         batch.centerY = centerY;
         float sum = 0f;
         for (int index = 0; index < 3; index++) {
             VisionCore.PieceDetection detection = VisionCore.detectPiece(frame,
-                    cal.getPieceSlotX(index), centerY, areaWidth, areaHeight, expectedPitch);
+                    cal.getPieceSlotX(index), centerY, containY0, containY1,
+                    areaWidth, areaHeight, expectedPitch);
             batch.detections[index] = detection;
             batch.minimumConfidence = Math.min(batch.minimumConfidence, detection.confidence);
             sum += detection.confidence;
@@ -230,8 +247,9 @@ public class ScreenAnalyzer {
 
     /** Expensive fallback used only when the saved tray Y is no longer plausible. */
     private PieceBatch searchPieceTrayY(VisionCore.PixelFrame frame, PieceBatch initial,
-                                        BoardGeometry geometry, int areaWidth,
-                                        int areaHeight, float expectedPitch) {
+                                        BoardGeometry geometry,
+                                        int containY0, int containY1,
+                                        int areaWidth, int areaHeight, float expectedPitch) {
         PieceBatch best = initial;
         int step = Math.max(8, Math.round(geometry.averageCellHeight() * 0.55f));
         for (int multiplier : new int[]{-3, -2, -1, 1, 2, 3}) {
@@ -239,7 +257,7 @@ public class ScreenAnalyzer {
             if (candidateY - areaHeight / 2 < 0
                     || candidateY + areaHeight / 2 >= frame.height) continue;
             PieceBatch candidate = detectPieceBatch(frame, candidateY,
-                    areaWidth, areaHeight, expectedPitch);
+                    containY0, containY1, areaWidth, areaHeight, expectedPitch);
             if (candidate.existingCount < initial.existingCount) continue;
             if (candidate.score > best.score) best = candidate;
         }
@@ -343,9 +361,15 @@ public class ScreenAnalyzer {
                 found.bottomLeftX, found.bottomLeftY));
         maximumDelta = Math.max(maximumDelta, distance(calibrated.bottomRightX, calibrated.bottomRightY,
                 found.bottomRightX, found.bottomRightY));
-        if (maximumDelta > cell * 0.45f) return calibrated;
+        // A validated user calibration may only be blended gently and keeps its
+        // own veto (deliberate perspective or a deliberate corner choice). An
+        // unvalidated layout — stock defaults or stale values — must fully yield
+        // to a strong detector result: the shipped defaults sit far off the real
+        // board on most devices and used to poison every downstream measurement.
+        boolean trustedCalibration = cal.validationConfidence >= 0.5f;
+        if (trustedCalibration && maximumDelta > cell * 0.45f) return calibrated;
 
-        final float weight = 0.55f;
+        final float weight = trustedCalibration ? 0.55f : 1f;
         BoardGeometry refined = new BoardGeometry(
                 lerp(calibrated.topLeftX, found.topLeftX, weight),
                 lerp(calibrated.topLeftY, found.topLeftY, weight),
@@ -361,10 +385,10 @@ public class ScreenAnalyzer {
                 refined.topRightX, refined.topRightY,
                 refined.bottomLeftX, refined.bottomLeftY,
                 refined.bottomRightX, refined.bottomRightY);
-        cal.piece1X += shiftX;
-        cal.piece2X += shiftX;
-        cal.piece3X += shiftX;
-        cal.piecesY += shiftY;
+        // Piece slots live in the tray, not on the board: moving the board
+        // rectangle must never drag the slot centres with it (on real layouts
+        // the default tray columns sit closer together than the board grid,
+        // so riding the board shift pushed slot 1 further from its piece).
         L(String.format("🎯 runtime geometry refine confidence=%.2f shift=(%d,%d)",
                 detection.confidence, shiftX, shiftY));
         return refined;
