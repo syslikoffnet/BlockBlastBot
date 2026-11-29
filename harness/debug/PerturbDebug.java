@@ -264,10 +264,25 @@ public final class PerturbDebug {
             variants.put("scale-1.05", scale(ref, width, height, 1.05));
             variants.put("jpeg-55", jpegRoundTrip(ref, width, height));
 
+            String onlySystem = System.getProperty("bbb.variant");
             for (java.util.Map.Entry<String, int[]> entry : variants.entrySet()) {
+                if (onlySystem != null && !entry.getKey().equals(onlySystem)) continue;
                 checks++;
                 Result actual;
                 try {
+                    String savePath = System.getProperty("bbb.saveVariant");
+                    if (savePath != null && !savePath.isEmpty()) {
+                        BufferedImage tmp = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+                        tmp.setRGB(0, 0, width, height, entry.getValue(), 0, width);
+                        ImageIO.write(tmp, "png", new File(savePath));
+                        BufferedImage back = ImageIO.read(new File(savePath));
+                        int[] bp = back.getRGB(0, 0, width, height, null, 0, width);
+                        int nd = 0;
+                        for (int p = 0; p < bp.length; p++) {
+                            if ((bp[p] | 0xFF000000) != (entry.getValue()[p] | 0xFF000000)) nd++;
+                        }
+                        System.out.println("SAVEVAR " + entry.getKey() + " pixels-diff=" + nd);
+                    }
                     actual = run(entry.getValue(), width, height);
                 } catch (Throwable t) {
                     failures++;

@@ -312,15 +312,24 @@ public final class VisionCore {
             for (int i = 0; i < 12; i++) {
                 low.append(' ').append(String.format(Locale.US, "%.2f", sortedConfidence[i]));
             }
+            StringBuilder ev = new StringBuilder();
+            if (!allEmpty) {
+                float[] sortedEv = classifier.clone();
+                Arrays.sort(sortedEv);
+                for (float value : sortedEv) {
+                    ev.append(' ').append(String.format(Locale.US, "%.0f", value));
+                }
+            }
             System.out.printf(Locale.US,
                     "BOARDDBG allEmpty=%b robust=%.3f cluster=%.3f quality=%.3f gap=%.1f"
-                            + " lowMean=%.1f highMean=%.1f confs=%s%n",
+                            + " lowMean=%.1f highMean=%.1f confs=%s ev=%s%n",
                     allEmpty, robustCellConfidence, clusterConfidence,
                     allEmpty ? -1f : chosen.quality,
                     allEmpty ? -1f : chosen.gap,
                     allEmpty ? -1f : chosen.lowMean,
                     allEmpty ? -1f : chosen.highMean,
-                    low);
+                    low,
+                    ev);
         }
         out.confidence = Math.min(robustCellConfidence, clusterConfidence);
         if (out.fallbackUsed) out.confidence = Math.min(out.confidence, 0.80f);
@@ -1166,6 +1175,13 @@ public final class VisionCore {
             float lowStd = (float) Math.sqrt(lowVariance / index);
             float gap = sorted[index] - sorted[index - 1];
             float required = Math.max(4f, lowStd * 2.6f + 1.8f);
+            // Relative guard: a tight low cluster (brightening compresses the
+            // empty tray's own sub-groups) can contain internal steps of4-6
+            // units that would otherwise qualify as THE split and push a
+            // whole band of empty cells above the threshold. The true
+            // empty/fill boundary is always a healthy fraction of the low
+            // mean; internal steps are not.
+            required = Math.max(required, lowMean * 0.05f);
             if (gap >= required) {
                 split = index;
                 break;
