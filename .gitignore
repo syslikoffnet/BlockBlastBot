@@ -11,3 +11,4 @@ local.properties
 
 # Temporary visual research fixtures
 image-search/
+*.session
