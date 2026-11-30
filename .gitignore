@@ -12,3 +12,4 @@ local.properties
 # Temporary visual research fixtures
 image-search/
 *.session
+__pycache__/
