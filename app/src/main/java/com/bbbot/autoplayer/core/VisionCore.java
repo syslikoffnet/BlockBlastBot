@@ -150,6 +150,7 @@ public final class VisionCore {
         float noise;
         float positiveFloor;
         int uncovered;
+        float maxRingSignal;
         boolean known;
         boolean connected;
         float minEvidence;
@@ -352,7 +353,7 @@ public final class VisionCore {
                                               int slotCenterX, int slotCenterY,
                                               int areaWidth, int areaHeight,
                                               float expectedPitch) {
-        return detectPiece(frame, slotCenterX, slotCenterY,
+        return detectPiece(frame, slotCenterX, slotCenterY, slotCenterY,
                 slotCenterY - areaHeight / 2, slotCenterY + areaHeight / 2,
                 areaWidth, areaHeight, expectedPitch);
     }
@@ -364,6 +365,24 @@ public final class VisionCore {
      */
     public static PieceDetection detectPiece(PixelFrame frame,
                                               int slotCenterX, int slotCenterY,
+                                              int containY0, int containY1,
+                                              int areaWidth, int areaHeight,
+                                              float expectedPitch) {
+        return detectPiece(frame, slotCenterX, slotCenterY, slotCenterY,
+                containY0, containY1, areaWidth, areaHeight, expectedPitch);
+    }
+
+    /**
+     * @param gateCenterY trusted tray centre (the user-confirmed calibration).
+     *                     Every candidate's lattice centre must sit within
+     *                     half a tray area of it: the overlay's X-button and
+     *                     other chrome below the tray can out-signal a
+     *                     low-contrast bar when the JPEG decoder eats its
+     *                     edges, and must never assemble into a "piece".
+     */
+    public static PieceDetection detectPiece(PixelFrame frame,
+                                              int slotCenterX, int slotCenterY,
+                                              int gateCenterY,
                                               int containY0, int containY1,
                                               int areaWidth, int areaHeight,
                                               float expectedPitch) {
@@ -430,6 +449,20 @@ public final class VisionCore {
             }
         }
 
+        // Tray zone gate: drop any hypothesis whose lattice centre sits
+        // further than half a tray area (plus one pitch of slack) from the
+        // trusted calibration — this is what keeps the purple X-button of
+        // the overlay (y≈2356 on a tray calibrated at y≈2074) from being
+        // reported as a stray 1x1 "piece".
+        java.util.Iterator<PieceCandidate> zoneFilter = candidates.iterator();
+        while (zoneFilter.hasNext()) {
+            PieceCandidate c = zoneFilter.next();
+            if (Math.abs(latticeCenterY(c) - gateCenterY)
+                    > areaHeight / 2f + c.pitch) {
+                zoneFilter.remove();
+            }
+        }
+
         float emptyLimit = emptySlotLimit(background);
         boolean confidentEmpty = scope.maximumSignal <= emptyLimit;
         if (candidates.isEmpty()) {
@@ -490,13 +523,57 @@ public final class VisionCore {
             if (c.known != best.known) {
                 better = c.known;
             } else if (cBlocks != bestBlocks) {
-                better = cBlocks > bestBlocks;
+                // More blocks win only when the score is essentially tied.
+                // The tolerance is calibrated on the two real anchors: a
+                // true 4-cell shape over a lucky 2-cell window sits at
+                // -3.76 % of the top score for +2 blocks (must promote),
+                // while a phantom 4th column over a true 3x2 sits at
+                // -9.7 % for +2 blocks (must not). 4.25 % per extra block
+                // separates them with margin in both directions.
+                int extra = cBlocks - bestBlocks;
+                better = extra > 0
+                        && c.score >= best.score - best.score * 0.0425f * extra;
+                if (Boolean.getBoolean("bbb.debugPieces")) {
+                    System.out.printf("  RANK i=%d %s score=%.1f vs best %s score=%.1f"
+                                    + " extra=%d tol=%.1f better=%b known=%b/%b%n",
+                            i, c.signature(), c.score, best.signature(), best.score,
+                            extra, best.score * 0.035f * extra, better,
+                            c.known, best.known);
+                }
             } else if (c.connected != best.connected) {
                 better = c.connected;
             } else {
                 better = c.separation > best.separation + 6f;
             }
             if (better) best = c;
+        }
+
+        // Under-read rescue: a lucky narrow window can outrank the full
+        // piece it sits inside — its score never pays for the cells it
+        // leaves out. When strong block signal sits just outside the
+        // chosen window (ring above the empty-slot ceiling), promote the
+        // highest-scoring library-known candidate with more blocks whose
+        // bounding box swallows the chosen one: evidence beats score
+        // arithmetic. The ring bar is deliberately below the score
+        // penalty's coverage floor: rescue also demands a covering known
+        // rescuer, so background ring can never trigger it.
+        float rescueBar = Math.max(best.positiveFloor * 0.40f, emptyLimit * 1.15f);
+        if (best.maxRingSignal >= rescueBar) {
+            for (PieceCandidate c : candidates) {
+                if (c == best || !c.known) continue;
+                if (c.score < best.score * 0.70f) break;
+                if (countBlocks(c) > countBlocks(best)
+                        && bboxContains(c, best)) {
+                    if (Boolean.getBoolean("bbb.debugPieces")) {
+                        System.out.printf("  RESCUE %s score=%.1f -> %s score=%.1f"
+                                        + " ring=%.1f bar=%.1f%n",
+                                best.signature(), best.score, c.signature(), c.score,
+                                best.maxRingSignal, rescueBar);
+                    }
+                    best = c;
+                    break;
+                }
+            }
         }
 
         // A real piece must rise above the empty-slot noise ceiling; otherwise
@@ -943,8 +1020,10 @@ public final class VisionCore {
             // a shorter window is hiding inside a larger real piece.
             float coverageFloor = Math.max(required, positiveFloor * 0.55f);
             int uncovered = 0;
+            float maxRingSignal = 0f;
             for (int i = 0; i < ringCount; i++) {
                 if (ringValues[i] >= coverageFloor) uncovered++;
+                if (ringValues[i] > maxRingSignal) maxRingSignal = ringValues[i];
             }
 
             float nextRanked = blocks < windowCells
@@ -994,6 +1073,7 @@ public final class VisionCore {
             candidate.noise = Math.max(background.spread, outsideMedian);
             candidate.positiveFloor = positiveFloor;
             candidate.uncovered = uncovered;
+            candidate.maxRingSignal = maxRingSignal;
             candidate.known = known;
             candidate.connected = connected;
             candidate.minEvidence = minClaimedEvidence;
@@ -1045,6 +1125,28 @@ public final class VisionCore {
         int count = 0;
         for (int[] row : candidate.grid) for (int value : row) count += value;
         return count;
+    }
+
+    /** Cell-edge bounding box {x0, y0, x1, y1} of a candidate's lattice. */
+    private static float[] bboxOf(PieceCandidate candidate) {
+        float x0 = candidate.sourceX - candidate.anchorCol * candidate.pitch;
+        float y0 = candidate.sourceY - candidate.anchorRow * candidate.pitch;
+        return new float[]{x0, y0,
+                x0 + candidate.cols * candidate.pitch,
+                y0 + candidate.rows * candidate.pitch};
+    }
+
+    /**
+     * True when {@code inner}'s box sits inside {@code outer}'s box with one
+     * pitch of slack (lattice phases of two hypotheses of the same piece
+     * differ by up to a pitch).
+     */
+    private static boolean bboxContains(PieceCandidate outer, PieceCandidate inner) {
+        float[] o = bboxOf(outer);
+        float[] n = bboxOf(inner);
+        float slack = outer.pitch;
+        return n[0] >= o[0] - slack && n[1] >= o[1] - slack
+                && n[2] <= o[2] + slack && n[3] <= o[3] + slack;
     }
 
     private static final class BackgroundModel {

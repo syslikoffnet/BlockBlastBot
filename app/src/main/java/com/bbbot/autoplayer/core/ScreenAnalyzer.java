@@ -188,10 +188,15 @@ public class ScreenAnalyzer {
                 Math.round(geometry.maxY()) + 12);
         int containY1 = cal.piecesY + areaHeight / 2
                 + Math.round(areaHeight * 0.45f);
-        PieceBatch batch = detectPieceBatch(frame, cal.piecesY,
+        // The trusted tray centre never moves: refinement may re-sample the
+        // lattice a little higher or lower, but candidates are always gated
+        // against this original calibration so a low-confidence slot can
+        // never chase the overlay's X-button down the screen.
+        final int trayY = cal.piecesY;
+        PieceBatch batch = detectPieceBatch(frame, trayY, trayY,
                 containY0, containY1, areaWidth, areaHeight, expectedPitch);
         if (batch.minimumConfidence < 0.66f) {
-            PieceBatch refined = searchPieceTrayY(frame, batch, geometry,
+            PieceBatch refined = searchPieceTrayY(frame, batch, geometry, trayY,
                     containY0, containY1, areaWidth, areaHeight, expectedPitch);
             if (refined != null && refined.score > batch.score + 0.08f) {
                 int oldY = cal.piecesY;
@@ -226,6 +231,7 @@ public class ScreenAnalyzer {
     }
 
     private PieceBatch detectPieceBatch(VisionCore.PixelFrame frame, int centerY,
+                                        int gateY,
                                         int containY0, int containY1,
                                         int areaWidth, int areaHeight, float expectedPitch) {
         PieceBatch batch = new PieceBatch();
@@ -233,7 +239,8 @@ public class ScreenAnalyzer {
         float sum = 0f;
         for (int index = 0; index < 3; index++) {
             VisionCore.PieceDetection detection = VisionCore.detectPiece(frame,
-                    cal.getPieceSlotX(index), centerY, containY0, containY1,
+                    cal.getPieceSlotX(index), centerY, gateY,
+                    containY0, containY1,
                     areaWidth, areaHeight, expectedPitch);
             batch.detections[index] = detection;
             batch.minimumConfidence = Math.min(batch.minimumConfidence, detection.confidence);
@@ -247,16 +254,19 @@ public class ScreenAnalyzer {
 
     /** Expensive fallback used only when the saved tray Y is no longer plausible. */
     private PieceBatch searchPieceTrayY(VisionCore.PixelFrame frame, PieceBatch initial,
-                                        BoardGeometry geometry,
+                                        BoardGeometry geometry, int trayY,
                                         int containY0, int containY1,
                                         int areaWidth, int areaHeight, float expectedPitch) {
         PieceBatch best = initial;
         int step = Math.max(8, Math.round(geometry.averageCellHeight() * 0.55f));
-        for (int multiplier : new int[]{-3, -2, -1, 1, 2, 3}) {
+        // ±2 steps only: refinement exists to correct a slightly-off saved
+        // tray Y, never to relocate it across the screen (±3 steps reached
+        // the overlay button's row on a347 px tray area).
+        for (int multiplier : new int[]{-2, -1, 1, 2}) {
             int candidateY = initial.centerY + multiplier * step;
             if (candidateY - areaHeight / 2 < 0
                     || candidateY + areaHeight / 2 >= frame.height) continue;
-            PieceBatch candidate = detectPieceBatch(frame, candidateY,
+            PieceBatch candidate = detectPieceBatch(frame, candidateY, trayY,
                     containY0, containY1, areaWidth, areaHeight, expectedPitch);
             if (candidate.existingCount < initial.existingCount) continue;
             if (candidate.score > best.score) best = candidate;
