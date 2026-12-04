@@ -1,448 +1,427 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#080C14"
-    android:padding="0dp">
+    android:background="@drawable/bg_screen"
+    android:orientation="vertical">
 
-    <!-- ═══════════════════════════════════════════════
-         HEADER: прогресс-бар + статус
-         ═══════════════════════════════════════════════ -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:background="#0D1117"
-        android:paddingHorizontal="12dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="6dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="8dp">
 
-        <!-- Строка: прогресс ⬡⬡⬡ + статус -->
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="Калибровка"
+            android:src="@drawable/ic_target"
+            app:tint="@color/accent" />
+
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Точная калибровка"
+                android:textAppearance="@style/TextAppearance.BBBot.Section" />
 
             <TextView
                 android:id="@+id/tvCalibProgress"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="#FFEB3B"
-                android:textStyle="bold"
-                android:textSize="13sp"
-                android:fontFamily="monospace"
-                android:text="● 0 / 13"/>
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1"/>
-
-            <TextView
-                android:id="@+id/tvCalibStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="#666666"
-                android:textStyle="bold"
-                android:textSize="12sp"
-                android:text="⚪ Нет скриншота"/>
+                android:layout_marginTop="1dp"
+                android:text="0 из 7 точек"
+                android:textAppearance="@style/TextAppearance.BBBot.Caption" />
         </LinearLayout>
 
-        <!-- Инструкция -->
         <TextView
-            android:id="@+id/tvCalibInstruction"
-            android:layout_width="match_parent"
+            android:id="@+id/tvCalibStatus"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="#E0E8FF"
-            android:textSize="13sp"
-            android:lineSpacingExtra="2dp"
-            android:paddingTop="6dp"
-            android:text="Захватите или загрузите скриншот для начала"/>
+            android:background="@drawable/bg_pill"
+            android:text="Нет снимка"
+            android:textColor="@color/status_idle"
+            android:textSize="11sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- ═══════════════════════════════════════════════
-         CANVAS — скриншот с точками
-         ═══════════════════════════════════════════════ -->
+    <TextView
+        android:id="@+id/tvCalibInstruction"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="8dp"
+        android:text="Загрузите снимок или сделайте захват из игры с задержкой"
+        android:textAppearance="@style/TextAppearance.BBBot.Body" />
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:background="#000000">
+        android:background="#FF03050A"
+        android:minHeight="180dp">
 
         <ImageView
             android:id="@+id/ivCalibScreen"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:scaleType="matrix"/>
+            android:contentDescription="Снимок Block Blast с точками калибровки"
+            android:scaleType="matrix" />
 
-        <!-- Уголок-подсказка при зуме (не интерактивный) -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|end"
-            android:layout_margin="6dp"
-            android:background="#88000000"
-            android:textColor="#88FFFFFF"
-            android:textSize="10sp"
-            android:padding="4dp"
-            android:text="🤏 zoom  👆 pan  🎯 tap"/>
+            android:layout_margin="8dp"
+            android:background="@drawable/bg_pill"
+            android:text="2 пальца: масштаб · 1 палец: точка"
+            android:textColor="@color/text_muted"
+            android:textSize="9sp" />
+
+        <TextView
+            android:id="@+id/tvCalibInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_margin="8dp"
+            android:background="@drawable/bg_pill"
+            android:maxLines="3"
+            android:textColor="@color/text_secondary"
+            android:textSize="10sp" />
     </FrameLayout>
 
-    <!-- ═══════════════════════════════════════════════
-         НИЖНЯЯ ПАНЕЛЬ — скролл
-         ═══════════════════════════════════════════════ -->
     <ScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#0D1117"
-        android:fillViewport="false">
+        android:layout_height="0dp"
+        android:layout_weight="0.78"
+        android:background="@color/bg_dark"
+        android:fillViewport="false"
+        android:overScrollMode="never">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingHorizontal="10dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="8dp">
+            android:paddingStart="10dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="10dp">
 
-            <!-- ─── Инфо + зона фигуры ─── -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:layout_marginBottom="4dp">
+                android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/tvCalibInfo"
-                    android:layout_width="0dp"
-                    android:layout_weight="1"
-                    android:layout_height="wrap_content"
-                    android:textColor="#7EC8A4"
-                    android:textSize="11sp"
-                    android:fontFamily="monospace"
-                    android:text=""/>
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="end"
-                    android:paddingStart="8dp">
-
-                    <TextView
-                        android:id="@+id/tvPieceArea"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:textColor="#FFCC44"
-                        android:textSize="11sp"
-                        android:text="Зона: 300px"/>
-
-                    <SeekBar
-                        android:id="@+id/seekPieceArea"
-                        android:layout_width="140dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"/>
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- ─── Divider ─── -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="#1E2A3A"
-                android:layout_marginBottom="6dp"/>
-
-            <!-- ─── БЛОК СЛОТА ─── -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:background="#0A1520"
-                android:padding="8dp"
-                android:layout_marginBottom="6dp">
-
-                <!-- Заголовок слота + кнопка переключения -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:layout_marginBottom="6dp">
-
-                    <TextView
-                        android:id="@+id/tvHotbarInfo"
-                        android:layout_width="0dp"
-                        android:layout_weight="1"
-                        android:layout_height="wrap_content"
-                        android:textColor="#BB77FF"
-                        android:textSize="13sp"
-                        android:textStyle="bold"
-                        android:text="📦 Слот 1 ★  сетка: 5 × 5"/>
-
-                    <Button
-                        android:id="@+id/btnHotSlotSwitch"
-                        android:layout_width="wrap_content"
-                        android:layout_height="36dp"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:minHeight="0dp"
-                        android:paddingHorizontal="14dp"
-                        android:textSize="12sp"
-                        android:textAllCaps="false"
-                        android:textColor="#BB77FF"
-                        android:backgroundTint="#1A0A30"
-                        android:text="Слот 1"/>
-                </LinearLayout>
-
-                <!-- Cols / Rows кнопки -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Cols"
-                        android:textColor="#AAAAAA"
-                        android:textSize="12sp"
-                        android:paddingEnd="4dp"/>
-
-                    <Button
-                        android:id="@+id/btnHotColsMinus"
-                        style="@style/CalibSmallBtn"
-                        android:text="−"/>
-
-                    <Button
-                        android:id="@+id/btnHotColsPlus"
-                        style="@style/CalibSmallBtn"
-                        android:layout_marginStart="2dp"
-                        android:text="+"/>
-
-                    <View
-                        android:layout_width="0dp"
-                        android:layout_height="1dp"
-                        android:layout_weight="1"/>
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Rows"
-                        android:textColor="#AAAAAA"
-                        android:textSize="12sp"
-                        android:paddingEnd="4dp"/>
-
-                    <Button
-                        android:id="@+id/btnHotRowsMinus"
-                        style="@style/CalibSmallBtn"
-                        android:text="−"/>
-
-                    <Button
-                        android:id="@+id/btnHotRowsPlus"
-                        style="@style/CalibSmallBtn"
-                        android:layout_marginStart="2dp"
-                        android:text="+"/>
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- ─── Divider ─── -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="#1E2A3A"
-                android:layout_marginBottom="6dp"/>
-
-            <!-- ─── РЯД 1: Захват / Загрузить / Автодетект ─── -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:orientation="horizontal"
-                android:layout_marginBottom="4dp"
-                android:baselineAligned="false">
-
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCalibCapture"
-                    style="@style/CalibActionBtn"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginEnd="3dp"
-                    android:backgroundTint="#0D2040"
-                    android:text="📸 Захват"/>
+                    android:layout_weight="1"
+                    android:text="Из игры · 3с"
+                    app:icon="@drawable/ic_camera" />
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCalibLoad"
-                    style="@style/CalibActionBtn"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginHorizontal="3dp"
-                    android:backgroundTint="#0D2040"
-                    android:text="📂 Загрузить"/>
+                    android:layout_weight="1"
+                    android:text="Файл"
+                    app:icon="@drawable/ic_image" />
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCalibAutoDetect"
-                    style="@style/CalibActionBtn"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginStart="3dp"
-                    android:backgroundTint="#1A2010"
-                    android:textColor="#88FF66"
-                    android:text="✨ Автодетект"/>
+                    android:layout_weight="1"
+                    android:text="Найти 8×8"
+                    android:textColor="@color/accent_green"
+                    app:icon="@drawable/ic_target"
+                    app:iconTint="@color/accent_green" />
             </LinearLayout>
 
-            <!-- ─── РЯД 2: Undo / Redo / Reset / More ─── -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:orientation="horizontal"
-                android:layout_marginBottom="4dp"
-                android:baselineAligned="false">
-
-                <Button
-                    android:id="@+id/btnCalibUndo"
-                    style="@style/CalibActionBtn"
-                    android:layout_marginEnd="3dp"
-                    android:backgroundTint="#1A1510"
-                    android:textColor="#FFB74D"
-                    android:text="↩ Undo"/>
-
-                <Button
-                    android:id="@+id/btnCalibRedo"
-                    style="@style/CalibActionBtn"
-                    android:layout_marginHorizontal="3dp"
-                    android:backgroundTint="#1A1510"
-                    android:textColor="#FFB74D"
-                    android:text="↪ Redo"/>
-
-                <Button
-                    android:id="@+id/btnCalibReset"
-                    style="@style/CalibActionBtn"
-                    android:layout_marginHorizontal="3dp"
-                    android:backgroundTint="#200D0D"
-                    android:textColor="#FF7070"
-                    android:text="🗑 Сброс"/>
-
-                <Button
-                    android:id="@+id/btnCalibMore"
-                    style="@style/CalibActionBtn"
-                    android:layout_marginStart="3dp"
-                    android:backgroundTint="#141420"
-                    android:textColor="#8899FF"
-                    android:text="⋯ Ещё"/>
-            </LinearLayout>
-
-            <!-- ─── РЯД 3: Навигация по шагам ─── -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:orientation="horizontal"
-                android:layout_marginBottom="4dp"
-                android:baselineAligned="false">
-
-                <Button
-                    android:id="@+id/btnCalibPrev"
-                    style="@style/CalibActionBtn"
-                    android:layout_marginEnd="4dp"
-                    android:backgroundTint="#0D1A2A"
-                    android:textColor="#64B5F6"
-                    android:textSize="13sp"
-                    android:text="◀ Назад"/>
-
-                <Button
-                    android:id="@+id/btnCalibNext"
-                    style="@style/CalibActionBtn"
-                    android:layout_marginStart="4dp"
-                    android:backgroundTint="#0D1A2A"
-                    android:textColor="#64B5F6"
-                    android:textSize="13sp"
-                    android:text="Пропустить ▶"/>
-            </LinearLayout>
-
-            <!-- ─── РЯД 4: Тонкая настройка (D-pad) ─── -->
-            <LinearLayout
+            <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:gravity="center_horizontal"
-                android:layout_marginBottom="4dp">
+                android:layout_marginTop="7dp"
+                android:overScrollMode="never"
+                android:scrollbars="none">
 
-                <!-- UP -->
-                <Button
-                    android:id="@+id/btnFineUp"
-                    style="@style/CalibDpadBtn"
-                    android:layout_marginBottom="2dp"
-                    android:text="▲"/>
-
-                <!-- LEFT / DOWN / RIGHT -->
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
 
-                    <Button
-                        android:id="@+id/btnFineLeft"
-                        style="@style/CalibDpadBtn"
-                        android:layout_marginEnd="2dp"
-                        android:text="◀"/>
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPoint1"
+                        style="@style/Widget.BBBot.Button.Compact"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="1 · ↖" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPoint2"
+                        style="@style/Widget.BBBot.Button.Compact"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:text="2 · ↗" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPoint3"
+                        style="@style/Widget.BBBot.Button.Compact"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:text="3 · ↙" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPoint4"
+                        style="@style/Widget.BBBot.Button.Compact"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:text="4 · ↘" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPoint5"
+                        style="@style/Widget.BBBot.Button.Compact"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="5 · фигура 1" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPoint6"
+                        style="@style/Widget.BBBot.Button.Compact"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:text="6 · фигура 2" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnPoint7"
+                        style="@style/Widget.BBBot.Button.Compact"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:text="7 · фигура 3" />
+                </LinearLayout>
+            </HorizontalScrollView>
 
-                    <Button
-                        android:id="@+id/btnFineDown"
-                        style="@style/CalibDpadBtn"
-                        android:layout_marginHorizontal="2dp"
-                        android:text="▼"/>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-                    <Button
-                        android:id="@+id/btnFineRight"
-                        style="@style/CalibDpadBtn"
-                        android:layout_marginStart="2dp"
-                        android:text="▶"/>
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Точная поправка выбранной точки"
+                    android:textAppearance="@style/TextAppearance.BBBot.Caption" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnNudgeStep"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Шаг 1 px" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFineLeft"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="48dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="←" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFineUp"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="48dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:text="↑" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFineDown"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="48dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:text="↓" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFineRight"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="48dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:text="→" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCalibUndo"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="3dp"
+                    android:layout_weight="1"
+                    android:text="Отменить" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCalibRedo"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="3dp"
+                    android:layout_weight="1"
+                    android:text="Повторить" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCalibValidate"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="3dp"
+                    android:layout_weight="1.3"
+                    android:text="Проверить"
+                    android:textColor="@color/accent_green"
+                    app:icon="@drawable/ic_check"
+                    app:iconTint="@color/accent_green" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnToggleAdvanced"
+                    style="@style/Widget.BBBot.Button.Compact"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:layout_weight="1"
+                    android:text="Точность" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/panelAdvanced"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="12dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvPieceArea"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Зона распознавания фигур"
+                    android:textAppearance="@style/TextAppearance.BBBot.Body" />
+                <SeekBar
+                    android:id="@+id/seekPieceArea"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+
+                <TextView
+                    android:id="@+id/tvDragLift"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Подъём фигуры"
+                    android:textAppearance="@style/TextAppearance.BBBot.Body" />
+                <SeekBar
+                    android:id="@+id/seekDragLift"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+
+                <TextView
+                    android:id="@+id/tvDragX"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Горизонтальная поправка"
+                    android:textAppearance="@style/TextAppearance.BBBot.Body" />
+                <SeekBar
+                    android:id="@+id/seekDragX"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+
+                <TextView
+                    android:id="@+id/tvDragDuration"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Длительность жеста"
+                    android:textAppearance="@style/TextAppearance.BBBot.Body" />
+                <SeekBar
+                    android:id="@+id/seekDragDuration"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCalibReset"
+                        style="@style/Widget.BBBot.Button.Danger"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:text="Сбросить точки" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCalibMore"
+                        style="@style/Widget.BBBot.Button.Secondary"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:text="Импорт / экспорт" />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- ─── Divider ─── -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="#1E2A3A"
-                android:layout_marginVertical="6dp"/>
-
-            <!-- ─── РЯД 5: Сохранить / Отмена ─── -->
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:orientation="horizontal"
-                android:baselineAligned="false">
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCalibCancel"
+                    style="@style/Widget.BBBot.Button.Secondary"
                     android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
                     android:layout_weight="1"
-                    android:layout_height="match_parent"
-                    android:layout_marginEnd="6dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minHeight="0dp"
-                    android:textSize="13sp"
-                    android:textAllCaps="false"
-                    android:backgroundTint="#2A0D0D"
-                    android:textColor="#FF6B6B"
-                    android:text="✕ Отмена"/>
+                    android:text="Закрыть" />
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCalibSave"
+                    style="@style/Widget.BBBot.Button.Success"
                     android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
                     android:layout_weight="2"
-                    android:layout_height="match_parent"
-                    android:layout_marginStart="6dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minHeight="0dp"
-                    android:textSize="14sp"
-                    android:textAllCaps="false"
-                    android:textStyle="bold"
-                    android:backgroundTint="#0D3020"
-                    android:textColor="#69F0AE"
-                    android:text="💾 Сохранить калибровку"/>
+                    android:enabled="false"
+                    android:text="Сохранить калибровку"
+                    app:icon="@drawable/ic_check" />
             </LinearLayout>
-
         </LinearLayout>
     </ScrollView>
-
 </LinearLayout>

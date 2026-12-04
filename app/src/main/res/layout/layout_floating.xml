@@ -1,120 +1,402 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content">
 
-    <!-- Collapsed: маленькая кнопка -->
+    <!-- Minimal fallback controller. A tap opens the menu; dragging moves it. -->
     <FrameLayout
         android:id="@+id/viewCollapsed"
-        android:layout_width="52dp"
-        android:layout_height="52dp"
+        android:layout_width="62dp"
+        android:layout_height="62dp"
         android:background="@drawable/bg_floating"
-        android:visibility="visible">
+        android:clickable="true"
+        android:contentDescription="Открыть BB Bot"
+        android:focusable="true">
+
+        <ImageView
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_gravity="center"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_grid_bot" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:text="🤖"
-            android:textSize="24sp"
-            android:gravity="center" />
+            android:id="@+id/tvCollapsedStatus"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="5dp"
+            android:background="@drawable/bg_pill"
+            android:gravity="center"
+            android:text="●"
+            android:textColor="@color/status_idle"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/tvCollapsedMoves"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="3dp"
+            android:text="0"
+            android:textColor="@color/text_secondary"
+            android:textSize="9sp"
+            android:textStyle="bold" />
     </FrameLayout>
 
-    <!-- Expanded: панель управления -->
+    <!-- Detachable quick controller shown instead of the large menu. -->
+    <LinearLayout
+        android:id="@+id/viewQuickDock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_floating"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="4dp"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/quickDragHandle"
+            android:layout_width="28dp"
+            android:layout_height="40dp"
+            android:clickable="true"
+            android:contentDescription="Перетащить быстрые кнопки"
+            android:focusable="true">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_grid_bot" />
+        </FrameLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnQuickPlay"
+            style="@style/Widget.BBBot.Button.Quick"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="2dp"
+            android:contentDescription="Запустить или поставить на паузу"
+            android:tooltipText="Старт / пауза"
+            android:text=""
+            app:icon="@drawable/ic_play"
+            app:iconSize="20dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnQuickStop"
+            style="@style/Widget.BBBot.Button.Quick.Danger"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="2dp"
+            android:contentDescription="Остановить автоигру"
+            android:text=""
+            app:icon="@drawable/ic_stop"
+            app:iconSize="20dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnQuickScan"
+            style="@style/Widget.BBBot.Button.Quick"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="2dp"
+            android:contentDescription="Сканировать поле"
+            android:tooltipText="Сканировать"
+            android:text=""
+            app:icon="@drawable/ic_scan"
+            app:iconSize="20dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnQuickCalib"
+            style="@style/Widget.BBBot.Button.Quick"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="2dp"
+            android:contentDescription="Быстрая калибровка"
+            android:text=""
+            app:icon="@drawable/ic_target"
+            app:iconSize="20dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnQuickMenu"
+            style="@style/Widget.BBBot.Button.Quick"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="2dp"
+            android:contentDescription="Открыть меню BB Bot"
+            android:text=""
+            app:icon="@drawable/ic_settings"
+            app:iconSize="20dp" />
+    </LinearLayout>
+
     <LinearLayout
         android:id="@+id/viewExpanded"
-        android:layout_width="220dp"
+        android:layout_width="232dp"
         android:layout_height="wrap_content"
         android:background="@drawable/bg_floating"
         android:orientation="vertical"
-        android:padding="12dp"
+        android:padding="10dp"
         android:visibility="gone">
 
-        <TextView
-            android:id="@+id/tvFloatTitle"
+        <LinearLayout
+            android:id="@+id/dragHandle"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_input"
+            android:clickable="true"
+            android:contentDescription="Перетащить панель"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_grid_bot" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="BB Bot · 8×8"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvFloatSubtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Тяните заголовок для перемещения"
+                    android:textColor="@color/text_muted"
+                    android:textSize="7sp" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="⋮⋮"
+                android:textColor="@color/text_muted"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- Always visible, so an oversized panel can be reduced immediately. -->
+        <LinearLayout
+            android:id="@+id/rowFloatSize"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_input"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="4dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFloatSmaller"
+                style="@style/Widget.BBBot.Button.Quick"
+                android:layout_width="34dp"
+                android:layout_height="30dp"
+                android:contentDescription="Уменьшить панель"
+                android:text="−"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/tvFloatSize"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="Компакт · 85%"
+                android:textColor="@color/text_secondary"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFloatLarger"
+                style="@style/Widget.BBBot.Button.Quick"
+                android:layout_width="34dp"
+                android:layout_height="30dp"
+                android:contentDescription="Увеличить панель"
+                android:text="+"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/viewFloatStatusCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="🤖 BB Bot"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="7dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="9dp">
 
-        <TextView
-            android:id="@+id/tvFloatStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="⏸ Готов"
-            android:textColor="@color/accent_orange"
-            android:textSize="12sp"
-            android:layout_marginTop="2dp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/tvFloatMoves"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Ходов: 0 | Линий: 0"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:layout_marginTop="2dp" />
+                <TextView
+                    android:id="@+id/tvFloatStatus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:maxLines="2"
+                    android:text="Готов к сканированию"
+                    android:textColor="@color/status_idle"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
 
-        <!-- Mini log -->
-        <TextView
-            android:id="@+id/tvFloatLog"
-            android:layout_width="match_parent"
-            android:layout_height="60dp"
-            android:textColor="@color/text_log"
-            android:textSize="8sp"
-            android:fontFamily="monospace"
-            android:background="#11ffffff"
-            android:padding="4dp"
-            android:gravity="bottom"
-            android:layout_marginTop="4dp"
-            android:maxLines="6" />
+                <TextView
+                    android:id="@+id/tvFloatConfidence"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_pill"
+                    android:text="—%"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <ProgressBar
+                android:id="@+id/progressFloatConfidence"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="4dp"
+                android:layout_marginTop="6dp"
+                android:max="100"
+                android:progress="0"
+                android:progressBackgroundTint="@color/bg_input"
+                android:progressTint="@color/accent_green" />
+
+            <TextView
+                android:id="@+id/tvFloatMoves"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="0 ходов · 0 линий"
+                android:textColor="@color/text_secondary"
+                android:textSize="9sp" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginTop="8dp">
+            android:layout_marginTop="7dp"
+            android:orientation="horizontal">
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnFloatPlay"
+                style="@style/Widget.BBBot.Button.Success"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="46dp"
+                android:layout_marginEnd="3dp"
                 android:layout_weight="1"
-                android:text="▶"
-                android:textSize="16sp"
-                android:backgroundTint="@color/accent_green"
-                android:layout_marginEnd="2dp" />
+                android:minHeight="0dp"
+                android:text="Старт"
+                app:icon="@drawable/ic_play" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnFloatPause"
+                style="@style/Widget.BBBot.Button.Secondary"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="3dp"
                 android:layout_weight="1"
-                android:text="⏸"
-                android:textSize="16sp"
-                android:backgroundTint="@color/accent_orange"
-                android:layout_marginHorizontal="2dp" />
+                android:minHeight="0dp"
+                android:text="Пауза"
+                app:icon="@drawable/ic_pause" />
+        </LinearLayout>
 
-            <Button
+        <LinearLayout
+            android:id="@+id/rowFloatTools"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFloatScan"
+                style="@style/Widget.BBBot.Button.Secondary"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
+                android:minHeight="0dp"
+                android:text="Скан"
+                app:icon="@drawable/ic_scan" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnFloatCalib"
+                style="@style/Widget.BBBot.Button.Secondary"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="3dp"
                 android:layout_weight="1"
-                android:text="📸"
-                android:textSize="16sp"
-                android:backgroundTint="@color/accent"
-                android:layout_marginHorizontal="2dp" />
+                android:minHeight="0dp"
+                android:text="Калибр."
+                app:icon="@drawable/ic_target" />
+        </LinearLayout>
 
-            <Button
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnQuickDockToggle"
+            style="@style/Widget.BBBot.Button.Secondary"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginTop="6dp"
+            android:minHeight="0dp"
+            android:text="Быстрые кнопки: включены" />
+
+        <TextView
+            android:id="@+id/tvFloatLog"
+            android:layout_width="match_parent"
+            android:layout_height="68dp"
+            android:layout_marginTop="7dp"
+            android:background="@drawable/bg_log"
+            android:fontFamily="monospace"
+            android:gravity="bottom"
+            android:lineSpacingExtra="1dp"
+            android:maxLines="5"
+            android:padding="6dp"
+            android:text="Панель не выполняет жесты вне официального Block Blast."
+            android:textColor="@color/text_log"
+            android:textSize="8sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnFloatClose"
+                style="@style/Widget.BBBot.Button.Compact"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="3dp"
                 android:layout_weight="1"
-                android:text="✕"
-                android:textSize="16sp"
-                android:backgroundTint="@color/accent_red"
-                android:layout_marginStart="2dp" />
+                android:minHeight="0dp"
+                android:text="Свернуть" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFloatStop"
+                style="@style/Widget.BBBot.Button.Danger"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="3dp"
+                android:layout_weight="1"
+                android:minHeight="0dp"
+                android:text="Закрыть"
+                app:icon="@drawable/ic_stop" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

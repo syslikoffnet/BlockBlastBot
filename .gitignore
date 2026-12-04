@@ -1,0 +1,13 @@
+# Local toolchains and dependency caches
+node_modules/
+.gradle/
+
+# Android/IDE generated output
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+
+# Temporary visual research fixtures
+image-search/

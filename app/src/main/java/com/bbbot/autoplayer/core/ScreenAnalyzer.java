@@ -2,791 +2,489 @@ package com.bbbot.autoplayer.core;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Color;
 import android.util.Log;
 
 import com.bbbot.autoplayer.util.CalibrationData;
 
 import java.io.File;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
 
+/** Coordinates temporal capture, the pure vision core and confidence gating. */
 public class ScreenAnalyzer {
-
     private static final String TAG = "ScreenAnalyzer";
     public static final String SCREENSHOT_PATH = "/data/local/tmp/bbbot.png";
-
-    private static final int[][][] SHAPE_LIBRARY = {
-        {{1}},
-        {{1,1}},{{1,1,1}},{{1,1,1,1}},{{1,1,1,1,1}},
-        {{1},{1}},{{1},{1},{1}},{{1},{1},{1},{1}},{{1},{1},{1},{1},{1}},
-        {{1,1},{1,1}},
-        {{1,1,1},{1,1,1},{1,1,1}},
-        {{1,1},{1,0}},{{1,1},{0,1}},{{1,0},{1,1}},{{0,1},{1,1}},
-        {{1,0,0},{1,1,1}},{{0,0,1},{1,1,1}},{{1,1,1},{1,0,0}},{{1,1,1},{0,0,1}},
-        {{1,1},{1,0},{1,0}},{{1,1},{0,1},{0,1}},{{1,0},{1,0},{1,1}},{{0,1},{0,1},{1,1}},
-        {{1,1,1},{0,1,0}},{{0,1,0},{1,1,1}},{{1,0},{1,1},{1,0}},{{0,1},{1,1},{0,1}},
-        {{0,1,1},{1,1,0}},{{1,1,0},{0,1,1}},{{1,0},{1,1},{0,1}},{{0,1},{1,1},{1,0}},
-        {{1,0,0,0},{1,1,1,1}},{{0,0,0,1},{1,1,1,1}},{{1,1,1,1},{1,0,0,0}},{{1,1,1,1},{0,0,0,1}},
-        {{1,1},{1,0},{1,0},{1,0}},{{1,1},{0,1},{0,1},{0,1}},
-        {{1,0},{1,0},{1,0},{1,1}},{{0,1},{0,1},{0,1},{1,1}},
-        {{1,0,0},{1,0,0},{1,1,1}},{{0,0,1},{0,0,1},{1,1,1}},
-        {{1,1,1},{1,0,0},{1,0,0}},{{1,1,1},{0,0,1},{0,0,1}},
-        {{1,0,0,0,0},{1,1,1,1,1}},{{0,0,0,0,1},{1,1,1,1,1}},
-        {{1,1,1,1,1},{1,0,0,0,0}},{{1,1,1,1,1},{0,0,0,0,1}},
-        {{1,1},{1,0},{1,0},{1,0},{1,0}},{{1,1},{0,1},{0,1},{0,1},{0,1}},
-        {{1,0},{1,0},{1,0},{1,0},{1,1}},{{0,1},{0,1},{0,1},{0,1},{1,1}},
-        {{0,1,0},{1,1,1},{0,1,0}},
-        {{1,0},{0,1}},{{0,1},{1,0}},
-        {{1,0,0},{0,1,0},{0,0,1}},{{0,0,1},{0,1,0},{1,0,0}},
-        {{1,1,1},{0,1,0},{0,1,0}},{{0,1,0},{0,1,0},{1,1,1}},
-        {{1,0,0},{1,1,1},{1,0,0}},{{0,0,1},{1,1,1},{0,0,1}},
-        {{1,0,1},{1,1,1}},{{1,1,1},{1,0,1}},
-        {{1,1},{1,0},{1,1}},{{1,1},{0,1},{1,1}},
-        {{1,1,1},{1,1,1}},{{1,1},{1,1},{1,1}},
-        {{1,1,1,1},{1,1,1,1}},{{1,1},{1,1},{1,1},{1,1}},
-        {{1,1,1,1,1},{1,1,1,1,1}},{{1,1},{1,1},{1,1},{1,1},{1,1}},
-    };
+    private static final int TEMPORAL_FRAMES = 3;
 
     private CalibrationData cal;
     private final BoardState board = new BoardState();
-    private final Piece[] pieces = new Piece[]{new Piece(0), new Piece(1), new Piece(2)};
+    private final Piece[] pieces = {new Piece(0), new Piece(1), new Piece(2)};
     private Bitmap lastBitmap;
+    private boolean ownsLastBitmap;
     private final StringBuilder log = new StringBuilder();
 
-    private int[] pixelBuf;
-    private int pixelBufW, pixelBufH;
+    private float boardConfidence;
+    private final float[] pieceConfidence = new float[3];
+    private float temporalStability = 1f;
+    private int temporalFrameCount;
+    private boolean temporalConsensusRequired;
+    private float analysisConfidence;
+    private boolean reliable;
+    private String reliabilityReason = "Анализ ещё не выполнялся";
 
-    public ScreenAnalyzer(CalibrationData cal) { this.cal = cal; }
-    public void updateCalibration(CalibrationData cal) { this.cal = cal; }
-    public BoardState getBoard() { return board; }
-    public Piece getPiece(int i) { return pieces[i]; }
-    public Bitmap getLastBitmap() { return lastBitmap; }
-    public String getAnalysisLog() { return log.toString(); }
-
-    public boolean captureAndAnalyze() {
-        Bitmap bmp = takeScreenshot();
-        if (bmp == null) { log.setLength(0); L("❌ Скриншот null"); return false; }
-        return analyzeFromBitmap(bmp);
+    public ScreenAnalyzer(CalibrationData cal) {
+        this.cal = cal;
     }
 
-    public boolean analyzeFromBitmap(Bitmap bmp) {
+    public void updateCalibration(CalibrationData cal) {
+        this.cal = cal;
+    }
+
+    public BoardState getBoard() { return board; }
+    public Piece getPiece(int index) { return pieces[index]; }
+    public Bitmap getLastBitmap() { return lastBitmap; }
+    public String getAnalysisLog() { return log.toString(); }
+    public float getBoardConfidence() { return boardConfidence; }
+    public float getPieceConfidence(int index) { return pieceConfidence[index]; }
+    public float getTemporalStability() { return temporalStability; }
+    public int getTemporalFrameCount() { return temporalFrameCount; }
+    public boolean hasTemporalConsensus() { return temporalFrameCount >= 3; }
+    public float getAnalysisConfidence() { return analysisConfidence; }
+    public boolean isReliable() { return reliable; }
+    public String getReliabilityReason() { return reliabilityReason; }
+
+    public void release() {
+        if (ownsLastBitmap && lastBitmap != null && !lastBitmap.isRecycled()) lastBitmap.recycle();
+        lastBitmap = null;
+        ownsLastBitmap = false;
+    }
+
+    /**
+     * Captures three frames and analyses their per-channel median. Transient
+     * particles, highlights and line-clear flashes disappear instead of being
+     * mistaken for blocks.
+     */
+    public boolean captureAndAnalyze() {
         log.setLength(0);
-        if (bmp == null) return false;
-        if (lastBitmap != null && !lastBitmap.isRecycled() && lastBitmap != bmp)
-            lastBitmap.recycle();
-        lastBitmap = bmp;
-        long t0 = System.currentTimeMillis();
-        L("📐 " + bmp.getWidth() + "×" + bmp.getHeight() + " | cellSize=" + cal.cellSize);
-        cachePixels(bmp);
-        analyzeBoard();
-        analyzePieces();
-        L("⏱ " + (System.currentTimeMillis() - t0) + " мс");
+        int[][] frames = new int[TEMPORAL_FRAMES][];
+        int width = 0;
+        int height = 0;
+        int captured = 0;
+
+        try {
+            for (int index = 0; index < TEMPORAL_FRAMES; index++) {
+                Bitmap bitmap = takeScreenshot();
+                if (bitmap == null) continue;
+                if (captured == 0) {
+                    width = bitmap.getWidth();
+                    height = bitmap.getHeight();
+                }
+                if (bitmap.getWidth() != width || bitmap.getHeight() != height) {
+                    bitmap.recycle();
+                    continue;
+                }
+                int[] pixels = new int[width * height];
+                bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+                bitmap.recycle();
+                frames[captured++] = pixels;
+                if (index + 1 < TEMPORAL_FRAMES) Thread.sleep(70);
+            }
+        } catch (OutOfMemoryError memoryError) {
+            Log.e(TAG, "Temporal capture OOM; using available frame", memoryError);
+        } catch (Exception error) {
+            Log.e(TAG, "Temporal capture failed", error);
+        }
+
+        if (captured == 0 || width <= 0 || height <= 0) {
+            L("❌ Не удалось получить скриншот");
+            reliable = false;
+            reliabilityReason = "Нет скриншота";
+            return false;
+        }
+
+        temporalFrameCount = captured;
+        temporalConsensusRequired = true;
+        temporalStability = captured >= 2
+                ? calculateTemporalStability(frames, captured, width, height) : 0.65f;
+        int[] median = captured >= 3
+                ? temporalMedian(frames[0], frames[1], frames[2]) : frames[captured - 1];
+        Bitmap bitmap = Bitmap.createBitmap(median, width, height, Bitmap.Config.ARGB_8888);
+        setLastBitmap(bitmap, true);
+        analyzePixels(median, width, height, temporalStability);
         return true;
     }
 
-    private void cachePixels(Bitmap bmp) {
-        int w = bmp.getWidth(), h = bmp.getHeight();
-        if (pixelBuf == null || pixelBuf.length != w * h) {
-            pixelBuf = new int[w * h];
-            pixelBufW = w;
-            pixelBufH = h;
-        }
-        bmp.getPixels(pixelBuf, 0, w, 0, 0, w, h);
+    /** Analyses a gallery/test bitmap. Ownership remains with the caller. */
+    public boolean analyzeFromBitmap(Bitmap bitmap) {
+        log.setLength(0);
+        if (bitmap == null || bitmap.isRecycled()) return false;
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+        int[] pixels = new int[width * height];
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+        setLastBitmap(bitmap, false);
+        temporalFrameCount = 1;
+        temporalConsensusRequired = false;
+        temporalStability = 1f;
+        analyzePixels(pixels, width, height, temporalStability);
+        return true;
     }
 
-    private int px(int x, int y) {
-        if (x < 0 || x >= pixelBufW || y < 0 || y >= pixelBufH) return 0xFF808080;
-        return pixelBuf[y * pixelBufW + x];
-    }
-
-    private int pxR(int c) { return (c >> 16) & 0xFF; }
-    private int pxG(int c) { return (c >> 8)  & 0xFF; }
-    private int pxB(int c) { return  c         & 0xFF; }
-    private int pxA(int c) { return (c >> 24) & 0xFF; }
-    private int luminance(int col) { return (pxR(col) * 299 + pxG(col) * 587 + pxB(col) * 114) / 1000; }
-    private boolean inBounds(int x, int y) { return x >= 0 && y >= 0 && x < pixelBufW && y < pixelBufH; }
-
-    // ═══════════════════════════════════════════════════════════════
-    //  🎯 АНАЛИЗ ПОЛЯ 8×8 — МАКСИМАЛЬНО ROBUST
-    // ═══════════════════════════════════════════════════════════════
-    private void analyzeBoard() {
-        L("\n📋 ПОЛЕ:");
-        int sampleR = Math.max(6, (int)(cal.cellSize * 0.35f));
-
-        float[] stds = new float[64];
-        int[] ranges = new int[64];
-        int[] avgLums = new int[64];
-        float[] contrasts = new float[64];
-        int[] edgeStrengths = new int[64];
-
-        for (int r = 0; r < 8; r++) {
-            for (int c = 0; c < 8; c++) {
-                int idx = r * 8 + c;
-                int cx = cal.gridX + c * (cal.cellSize + cal.cellGap) + cal.cellSize / 2;
-                int cy = cal.gridY + r * (cal.cellSize + cal.cellGap) + cal.cellSize / 2;
-                
-                stds[idx] = cellStd(cx, cy, sampleR);
-                ranges[idx] = cellLumRange(cx, cy, sampleR);
-                avgLums[idx] = cellAvgLuminance(cx, cy, sampleR);
-                contrasts[idx] = cellContrast(cx, cy, sampleR);
-                edgeStrengths[idx] = cellEdgeStrength(cx, cy, sampleR);
-            }
+    private void analyzePixels(int[] pixels, int width, int height, float stability) {
+        long started = System.currentTimeMillis();
+        cal.scaleToScreen(width, height);
+        BoardGeometry geometry = refineGeometryIfSafe(pixels, width, height, cal.toBoardGeometry());
+        L("📐 " + width + "×" + height + " | " + geometry);
+        if (temporalFrameCount >= 2) {
+            L(String.format("🎞 temporal stability=%.2f frames=%d",
+                    stability, temporalFrameCount));
+        } else {
+            L("🎞 static image: temporal consensus not measured");
         }
 
-        // Фоновая яркость: медиана углов + медиана всего поля
-        int bgSum = 0;
-        for (int i : new int[]{0, 7, 56, 63}) bgSum += avgLums[i];
-        int bgCorners = bgSum / 4;
-
-        int[] sortedLums = avgLums.clone();
-        Arrays.sort(sortedLums);
-        int bgMedian = sortedLums[32];
-        int bgLum = (bgCorners + bgMedian) / 2;
-
-        L(String.format("BG: corners=%d median=%d final=%d", bgCorners, bgMedian, bgLum));
-
-        // Адаптивные пороги
-        float[] sortedStds = stds.clone();
-        Arrays.sort(sortedStds);
-        float stdMin = sortedStds[5], stdMed = sortedStds[32], stdMax = sortedStds[58];
-
-        int[] sortedRanges = ranges.clone();
-        Arrays.sort(sortedRanges);
-        int rangeMin = sortedRanges[5], rangeMed = sortedRanges[32], rangeMax = sortedRanges[58];
-
-        float[] sortedContr = contrasts.clone();
-        Arrays.sort(sortedContr);
-        float contrMin = sortedContr[5], contrMed = sortedContr[32], contrMax = sortedContr[58];
-
-        int[] sortedEdges = edgeStrengths.clone();
-        Arrays.sort(sortedEdges);
-        int edgeMin = sortedEdges[5], edgeMed = sortedEdges[32], edgeMax = sortedEdges[58];
-
-        // Пороги: середина шкалы
-        float stdThr = stdMin + (stdMax - stdMin) * 0.35f;
-        int rangeThr = rangeMin + (rangeMax - rangeMin) * 2 / 5;
-        int lumDiffThr = 15;
-        float contrThr = contrMin + (contrMax - contrMin) * 0.35f;
-        int edgeThr = edgeMin + (edgeMax - edgeMin) / 3;
-
-        L(String.format("Пороги: std=%.1f range=%d lumDiff=%d contr=%.1f edge=%d",
-                stdThr, rangeThr, lumDiffThr, contrThr, edgeThr));
-
-        int filled = 0;
-        for (int r = 0; r < 8; r++) {
-            for (int c = 0; c < 8; c++) {
-                int idx = r * 8 + c;
-                int lumDiff = Math.abs(avgLums[idx] - bgLum);
-
-                int votes = 0;
-                if (stds[idx] > stdThr) votes++;
-                if (ranges[idx] > rangeThr) votes++;
-                if (lumDiff > lumDiffThr) votes++;
-                if (contrasts[idx] > contrThr) votes++;
-                if (edgeStrengths[idx] > edgeThr) votes++;
-
-                boolean f = votes >= 2;
-                board.cells[r][c] = f ? 1 : 0;
-                if (f) filled++;
-            }
+        VisionCore.PixelFrame frame = new VisionCore.PixelFrame(pixels, width, height);
+        VisionCore.BoardDetection boardDetection = VisionCore.detectBoard(frame, geometry);
+        boardConfidence = boardDetection.confidence;
+        for (int row = 0; row < BoardState.SIZE; row++) {
+            System.arraycopy(boardDetection.cells[row], 0, board.cells[row], 0, BoardState.SIZE);
         }
 
-        // FALLBACK 1: мягче
-        if (filled < 2 || filled > 62) {
-            L("⚠ Fallback 1");
-            filled = 0;
-            for (int r = 0; r < 8; r++) {
-                for (int c = 0; c < 8; c++) {
-                    int idx = r * 8 + c;
-                    int lumDiff = Math.abs(avgLums[idx] - bgLum);
-                    int votes = 0;
-                    if (stds[idx] > stdMed * 0.8f) votes++;
-                    if (lumDiff > 18) votes++;
-                    if (contrasts[idx] > contrMin * 1.8f) votes++;
-                    if (edgeStrengths[idx] > edgeMin * 1.5f) votes++;
-                    boolean f = votes >= 2;
-                    board.cells[r][c] = f ? 1 : 0;
-                    if (f) filled++;
-                }
-            }
-        }
+        L("\n📋 ПОЛЕ: " + boardDetection.reason);
+        L(String.format("confidence=%.2f threshold=%.1f occupied=%d/64%s",
+                boardDetection.confidence, boardDetection.threshold,
+                boardDetection.filledCount(), boardDetection.fallbackUsed ? " fallback" : ""));
+        logGrid(board.cells);
 
-        // FALLBACK 2: совсем мягко
-        if (filled < 2 || filled > 62) {
-            L("⚠ Fallback 2");
-            filled = 0;
-            for (int r = 0; r < 8; r++) {
-                for (int c = 0; c < 8; c++) {
-                    int idx = r * 8 + c;
-                    int lumDiff = Math.abs(avgLums[idx] - bgLum);
-                    boolean f = lumDiff > 12 || stds[idx] > stdMin * 2 || contrasts[idx] > contrMin;
-                    board.cells[r][c] = f ? 1 : 0;
-                    if (f) filled++;
-                }
-            }
-        }
+        int areaWidth = cal.pieceAreaW > 0 ? cal.pieceAreaW
+                : Math.round(geometry.averageCellSize() * 2.5f);
+        int areaHeight = cal.pieceAreaH > 0 ? cal.pieceAreaH : areaWidth;
+        float expectedPitch = cal.pieceCellSize > 7 ? cal.pieceCellSize
+                : geometry.averageCellSize() * 0.48f;
 
-        // FALLBACK 3: экстремально мягко
-        if (filled < 2 || filled > 62) {
-            L("⚠ Fallback 3");
-            filled = 0;
-            for (int r = 0; r < 8; r++) {
-                for (int c = 0; c < 8; c++) {
-                    int idx = r * 8 + c;
-                    int lumDiff = Math.abs(avgLums[idx] - bgLum);
-                    boolean f = lumDiff > 8;
-                    board.cells[r][c] = f ? 1 : 0;
-                    if (f) filled++;
-                }
-            }
-        }
-
-        L("Занято: " + filled + "/64");
-        logGrid(board.cells, 8, 8);
-    }
-
-    private float cellStd(int cx, int cy, int radius) {
-        int step = Math.max(1, radius / 6);
-        long sum = 0, sum2 = 0;
-        int cnt = 0;
-        for (int y = cy - radius; y <= cy + radius; y += step) {
-            for (int x = cx - radius; x <= cx + radius; x += step) {
-                if (!inBounds(x, y)) continue;
-                int lum = luminance(px(x, y));
-                sum += lum;
-                sum2 += lum * lum;
-                cnt++;
-            }
-        }
-        if (cnt < 2) return 0f;
-        float mean = (float) sum / cnt;
-        float var = (float) sum2 / cnt - mean * mean;
-        return (float) Math.sqrt(Math.max(0f, var));
-    }
-
-    private int cellLumRange(int cx, int cy, int radius) {
-        int step = Math.max(1, radius / 6);
-        int min = 255, max = 0;
-        for (int y = cy - radius; y <= cy + radius; y += step) {
-            for (int x = cx - radius; x <= cx + radius; x += step) {
-                if (!inBounds(x, y)) continue;
-                int lum = luminance(px(x, y));
-                min = Math.min(min, lum);
-                max = Math.max(max, lum);
-            }
-        }
-        return max - min;
-    }
-
-    private int cellAvgLuminance(int cx, int cy, int radius) {
-        int step = Math.max(1, radius / 6);
-        long sum = 0;
-        int cnt = 0;
-        for (int y = cy - radius; y <= cy + radius; y += step) {
-            for (int x = cx - radius; x <= cx + radius; x += step) {
-                if (!inBounds(x, y)) continue;
-                sum += luminance(px(x, y));
-                cnt++;
-            }
-        }
-        return cnt > 0 ? (int) (sum / cnt) : 128;
-    }
-
-    private float cellContrast(int cx, int cy, int radius) {
-        int step = Math.max(1, radius / 5);
-        long sumGrad = 0;
-        int cnt = 0;
-        for (int y = cy - radius; y < cy + radius; y += step) {
-            for (int x = cx - radius; x < cx + radius; x += step) {
-                int x2 = x + step, y2 = y + step;
-                if (!inBounds(x, y) || !inBounds(x2, y2)) continue;
-                int l1 = luminance(px(x, y));
-                int l2 = luminance(px(x2, y2));
-                sumGrad += Math.abs(l1 - l2);
-                cnt++;
-            }
-        }
-        return cnt > 0 ? (float) sumGrad / cnt : 0f;
-    }
-
-    private int cellEdgeStrength(int cx, int cy, int radius) {
-        int[] edges = new int[8];
-        int step = Math.max(1, radius / 4);
-        
-        // 8 направлений: вверх, вниз, влево, вправо, + диагонали
-        int[][] dirs = {{0,-2}, {0,2}, {-2,0}, {2,0}, {-2,-2}, {2,2}, {-2,2}, {2,-2}};
-        for (int i = 0; i < 8; i++) {
-            int x1 = cx + dirs[i][0] * step;
-            int y1 = cy + dirs[i][1] * step;
-            if (inBounds(x1, y1) && inBounds(cx, cy)) {
-                edges[i] = Math.abs(luminance(px(x1, y1)) - luminance(px(cx, cy)));
-            }
-        }
-        
-        Arrays.sort(edges);
-        return edges[6];  // Медиана верхних значений
-    }
-
-    // ═══════════════════════════════════════════════════════════════
-    //  🧩 ФИГУРЫ — МАКСИМАЛЬНО УНИВЕРСАЛЬНЫЙ КОД
-    // ═══════════════════════════════════════════════════════════════
-    private void analyzePieces() {
         L("\n🧩 ФИГУРЫ:");
-        for (int i = 0; i < 3; i++) pieces[i] = new Piece(i);
-        int[] cxs = {cal.piece1X, cal.piece2X, cal.piece3X};
-        int cy = cal.piecesY;
-        int areaW = cal.pieceAreaW > 0 ? cal.pieceAreaW : 400;
-        int areaH = cal.pieceAreaH > 0 ? cal.pieceAreaH : 400;
-        for (int i = 0; i < 3; i++) {
-            L(String.format("\n━━ Слот %d @(%d,%d) ━━", i + 1, cxs[i], cy));
-            pieces[i] = analyzePiece(cxs[i], cy, areaW, areaH, i);
+        PieceBatch batch = detectPieceBatch(frame, cal.piecesY,
+                areaWidth, areaHeight, expectedPitch);
+        if (batch.minimumConfidence < 0.66f) {
+            PieceBatch refined = searchPieceTrayY(frame, batch, geometry,
+                    areaWidth, areaHeight, expectedPitch);
+            if (refined != null && refined.score > batch.score + 0.08f) {
+                int oldY = cal.piecesY;
+                cal.piecesY = refined.centerY;
+                batch = refined;
+                L("🎯 tray Y refined: " + oldY + " → " + cal.piecesY);
+            }
         }
+        for (int index = 0; index < 3; index++) {
+            VisionCore.PieceDetection detection = batch.detections[index];
+            pieces[index] = toPiece(detection, index);
+            pieceConfidence[index] = detection.confidence;
+            L(String.format("P%d: %s confidence=%.2f pitch=%.1f — %s",
+                    index + 1, detection.exists ? detection.signature() : "empty",
+                    detection.confidence, detection.pitch, detection.reason));
+            if (detection.exists) L(pieces[index].toAscii());
+        }
+
+        evaluateReliability(boardDetection, stability);
+        L(String.format("\n%s confidence=%.2f — %s",
+                reliable ? "✅ НАДЁЖНО" : "⏸ НЕ ДВИГАЕМ",
+                analysisConfidence, reliabilityReason));
+        L("⏱ " + (System.currentTimeMillis() - started) + " мс");
     }
 
-    private Piece analyzePiece(int cx, int cy, int areaW, int areaH, int slotIdx) {
-        Piece piece = new Piece(slotIdx);
-        int x0 = Math.max(0, cx - areaW / 2);
-        int y0 = Math.max(0, cy - areaH / 2);
-        int x1 = Math.min(pixelBufW - 1, cx + areaW / 2);
-        int y1 = Math.min(pixelBufH - 1, cy + areaH / 2);
-        
-        int w = x1 - x0, h = y1 - y0;
-        if (w < 40 || h < 40) {
-            L("→ область < 40px");
-            return piece;
+    private static final class PieceBatch {
+        final VisionCore.PieceDetection[] detections = new VisionCore.PieceDetection[3];
+        int centerY;
+        int existingCount;
+        float minimumConfidence = 1f;
+        float score;
+    }
+
+    private PieceBatch detectPieceBatch(VisionCore.PixelFrame frame, int centerY,
+                                        int areaWidth, int areaHeight, float expectedPitch) {
+        PieceBatch batch = new PieceBatch();
+        batch.centerY = centerY;
+        float sum = 0f;
+        for (int index = 0; index < 3; index++) {
+            VisionCore.PieceDetection detection = VisionCore.detectPiece(frame,
+                    cal.getPieceSlotX(index), centerY, areaWidth, areaHeight, expectedPitch);
+            batch.detections[index] = detection;
+            batch.minimumConfidence = Math.min(batch.minimumConfidence, detection.confidence);
+            sum += detection.confidence;
+            if (detection.exists) batch.existingCount++;
         }
+        batch.score = batch.minimumConfidence * 1.8f + sum / 3f
+                + batch.existingCount * 0.45f;
+        return batch;
+    }
 
-        int[] bg = getBackgroundColor(x0, y0, x1, y1);
-        int colorThr = computeColorThreshold(x0, y0, x1, y1, bg);
-        L(String.format("BG=(%d,%d,%d) colorThr=%d", bg[0], bg[1], bg[2], colorThr));
-
-        // Step: оптимальный — ≤ 2 пикселя, чтоб сохранить детали
-        int step = Math.max(1, Math.min(2, w / 200));
-        int mw = (w + step - 1) / step;
-        int mh = (h + step - 1) / step;
-        
-        if (mw < 8 || mh < 8) {
-            L("→ маска слишком маленькая");
-            return piece;
+    /** Expensive fallback used only when the saved tray Y is no longer plausible. */
+    private PieceBatch searchPieceTrayY(VisionCore.PixelFrame frame, PieceBatch initial,
+                                        BoardGeometry geometry, int areaWidth,
+                                        int areaHeight, float expectedPitch) {
+        PieceBatch best = initial;
+        int step = Math.max(8, Math.round(geometry.averageCellHeight() * 0.55f));
+        for (int multiplier : new int[]{-3, -2, -1, 1, 2, 3}) {
+            int candidateY = initial.centerY + multiplier * step;
+            if (candidateY - areaHeight / 2 < 0
+                    || candidateY + areaHeight / 2 >= frame.height) continue;
+            PieceBatch candidate = detectPieceBatch(frame, candidateY,
+                    areaWidth, areaHeight, expectedPitch);
+            if (candidate.existingCount < initial.existingCount) continue;
+            if (candidate.score > best.score) best = candidate;
         }
+        return best;
+    }
 
-        boolean[] rawMask = new boolean[mw * mh];
-        int rawCnt = 0;
-        
-        for (int y = 0; y < mh; y++) {
-            for (int x = 0; x < mw; x++) {
-                int px = x0 + x * step;
-                int py = y0 + y * step;
-                int col = px(px, py);
-                if (colorDistance(col, bg) > colorThr) {
-                    rawMask[y * mw + x] = true;
-                    rawCnt++;
+    private Piece toPiece(VisionCore.PieceDetection detection, int index) {
+        Piece piece = new Piece(index);
+        piece.exists = detection.exists;
+        piece.confidence = detection.confidence;
+        piece.knownShape = detection.knownShape;
+        piece.visualCellSize = detection.pitch;
+        piece.sourceX = detection.sourceX;
+        piece.sourceY = detection.sourceY;
+        piece.anchorRow = detection.anchorRow;
+        piece.anchorCol = detection.anchorCol;
+        if (!detection.exists) return piece;
+
+        piece.rows = Math.min(5, detection.rows);
+        piece.cols = Math.min(5, detection.cols);
+        for (int row = 0; row < piece.rows; row++) {
+            for (int col = 0; col < piece.cols; col++) {
+                piece.shape[row][col] = detection.shape[row][col];
+            }
+        }
+        return piece;
+    }
+
+    private void evaluateReliability(VisionCore.BoardDetection boardDetection, float stability) {
+        float minimum = boardDetection.confidence;
+        if (!boardDetection.valid) {
+            reliable = false;
+            analysisConfidence = Math.min(minimum, 0.35f);
+            reliabilityReason = boardDetection.reason;
+            return;
+        }
+        if (boardDetection.confidence < 0.76f) {
+            reliable = false;
+            analysisConfidence = boardDetection.confidence;
+            reliabilityReason = "Низкая уверенность поля";
+            return;
+        }
+        for (int index = 0; index < pieces.length; index++) {
+            Piece piece = pieces[index];
+            minimum = Math.min(minimum, piece.confidence);
+            if (piece.confidence < 0.66f) {
+                reliable = false;
+                analysisConfidence = minimum;
+                reliabilityReason = "Неоднозначный слот фигуры " + (index + 1);
+                return;
+            }
+            if (piece.exists) {
+                float requiredPieceConfidence = piece.knownShape ? 0.82f : 0.90f;
+                if (!piece.isValid() || piece.confidence < requiredPieceConfidence) {
+                    reliable = false;
+                    analysisConfidence = minimum;
+                    reliabilityReason = "Форма фигуры " + (index + 1)
+                            + " не подтверждена с требуемой точностью";
+                    return;
                 }
             }
         }
-
-        L(String.format("Сырая: %d пиксов", rawCnt));
-        if (rawCnt < 40) {
-            L("→ ПУСТО");
-            return piece;
+        if (temporalConsensusRequired && temporalFrameCount < TEMPORAL_FRAMES) {
+            reliable = false;
+            analysisConfidence = Math.min(minimum, 0.50f);
+            reliabilityReason = "Получено недостаточно кадров для безопасного temporal consensus";
+            return;
         }
-
-        // Морфология: 3 итерации
-        boolean[] mask = rawMask;
-        for (int i = 0; i < 3; i++) {
-            mask = morphClose(mask, mw, mh, 1);
+        if (stability < 0.52f) {
+            reliable = false;
+            analysisConfidence = Math.min(minimum, stability);
+            reliabilityReason = "На поле продолжается анимация";
+            return;
         }
-        mask = keepLargestComponent(mask, mw, mh);
-        int maskCnt = countMask(mask);
-        L(String.format("После морфо: %d пиксов", maskCnt));
+        analysisConfidence = Math.min(minimum, 0.82f + stability * 0.18f);
+        reliable = true;
+        reliabilityReason = "Независимые признаки и временной медианный кадр согласованы";
+    }
 
-        if (maskCnt < 40) {
-            L("→ ПУСТО");
-            return piece;
+    private BoardGeometry refineGeometryIfSafe(int[] pixels, int width, int height,
+                                                BoardGeometry calibrated) {
+        // Preserve a deliberately calibrated perspective; the automatic locator
+        // is axis-aligned and must not flatten it.
+        float cell = calibrated.averageCellSize();
+        boolean perspective = Math.abs(calibrated.topLeftX - calibrated.bottomLeftX) > cell * 0.15f
+                || Math.abs(calibrated.topRightX - calibrated.bottomRightX) > cell * 0.15f
+                || Math.abs(calibrated.topLeftY - calibrated.topRightY) > cell * 0.15f
+                || Math.abs(calibrated.bottomLeftY - calibrated.bottomRightY) > cell * 0.15f;
+        if (perspective) return calibrated;
+
+        BoardGeometryDetector.Detection detection =
+                BoardGeometryDetector.detect(pixels, width, height);
+        if (!detection.isUsable()) return calibrated;
+        BoardGeometry found = detection.geometry;
+        float maximumDelta = 0f;
+        maximumDelta = Math.max(maximumDelta, distance(calibrated.topLeftX, calibrated.topLeftY,
+                found.topLeftX, found.topLeftY));
+        maximumDelta = Math.max(maximumDelta, distance(calibrated.topRightX, calibrated.topRightY,
+                found.topRightX, found.topRightY));
+        maximumDelta = Math.max(maximumDelta, distance(calibrated.bottomLeftX, calibrated.bottomLeftY,
+                found.bottomLeftX, found.bottomLeftY));
+        maximumDelta = Math.max(maximumDelta, distance(calibrated.bottomRightX, calibrated.bottomRightY,
+                found.bottomRightX, found.bottomRightY));
+        if (maximumDelta > cell * 0.45f) return calibrated;
+
+        final float weight = 0.55f;
+        BoardGeometry refined = new BoardGeometry(
+                lerp(calibrated.topLeftX, found.topLeftX, weight),
+                lerp(calibrated.topLeftY, found.topLeftY, weight),
+                lerp(calibrated.topRightX, found.topRightX, weight),
+                lerp(calibrated.topRightY, found.topRightY, weight),
+                lerp(calibrated.bottomLeftX, found.bottomLeftX, weight),
+                lerp(calibrated.bottomLeftY, found.bottomLeftY, weight),
+                lerp(calibrated.bottomRightX, found.bottomRightX, weight),
+                lerp(calibrated.bottomRightY, found.bottomRightY, weight));
+        int shiftX = Math.round(refined.centerX() - calibrated.centerX());
+        int shiftY = Math.round(refined.centerY() - calibrated.centerY());
+        cal.setBoardCorners(refined.topLeftX, refined.topLeftY,
+                refined.topRightX, refined.topRightY,
+                refined.bottomLeftX, refined.bottomLeftY,
+                refined.bottomRightX, refined.bottomRightY);
+        cal.piece1X += shiftX;
+        cal.piece2X += shiftX;
+        cal.piece3X += shiftX;
+        cal.piecesY += shiftY;
+        L(String.format("🎯 runtime geometry refine confidence=%.2f shift=(%d,%d)",
+                detection.confidence, shiftX, shiftY));
+        return refined;
+    }
+
+    private float calculateTemporalStability(int[][] frames, int count, int width, int height) {
+        BoardGeometry geometry = cal.toBoardGeometry();
+        int x0 = clamp(Math.round(geometry.minX()), 0, width - 1);
+        int x1 = clamp(Math.round(geometry.maxX()), 0, width - 1);
+        int y0 = clamp(Math.round(geometry.minY()), 0, height - 1);
+        int y1 = clamp(cal.piecesY + Math.max(30, cal.pieceAreaH / 2), 0, height - 1);
+        if (x1 <= x0 || y1 <= y0) {
+            x0 = 0; x1 = width - 1; y0 = 0; y1 = height - 1;
         }
-
-        // Bbox
-        int bx0 = mw, by0 = mh, bx1 = -1, by1 = -1;
-        for (int y = 0; y < mh; y++) {
-            for (int x = 0; x < mw; x++) {
-                if (mask[y * mw + x]) {
-                    bx0 = Math.min(bx0, x);
-                    bx1 = Math.max(bx1, x);
-                    by0 = Math.min(by0, y);
-                    by1 = Math.max(by1, y);
-                }
-            }
-        }
-
-        int bw = bx1 - bx0 + 1;
-        int bh = by1 - by0 + 1;
-
-        L(String.format("Bbox: %d×%d grid px", bw, bh));
-
-        // Поиск кандидатов: ПОЛНЫЙ ПЕРЕБОР
-        List<Candidate> candidates = new ArrayList<>();
-
-        for (int rows = 1; rows <= 5; rows++) {
-            for (int cols = 1; cols <= 5; cols++) {
-                if (rows * cols > 15) continue;
-
-                // Много пороговых значений
-                for (float thr : new float[]{0.20f, 0.30f, 0.40f, 0.50f, 0.60f}) {
-                    int[][] grid = binarizeToGrid(mask, mw, mh, bx0, by0, bw, bh, rows, cols, thr);
-                    if (grid == null) continue;
-
-                    Candidate cand = scoreCandidate(grid, mask, mw, mh, bx0, by0, bw, bh);
-                    if (cand != null) candidates.add(cand);
-                }
-            }
-        }
-
-        if (candidates.isEmpty()) {
-            L("⚠ Нет кандидатов, экстремальные пороги");
-            for (int rows = 1; rows <= 5; rows++) {
-                for (int cols = 1; cols <= 5; cols++) {
-                    if (rows * cols > 15) continue;
-                    for (float thr : new float[]{0.10f, 0.15f, 0.70f, 0.80f}) {
-                        int[][] grid = binarizeToGrid(mask, mw, mh, bx0, by0, bw, bh, rows, cols, thr);
-                        if (grid == null) continue;
-                        Candidate cand = scoreCandidate(grid, mask, mw, mh, bx0, by0, bw, bh);
-                        if (cand != null) candidates.add(cand);
+        int step = Math.max(5, Math.min(width, height) / 120);
+        int stable = 0;
+        int total = 0;
+        for (int y = y0; y <= y1; y += step) {
+            for (int x = x0; x <= x1; x += step) {
+                int offset = y * width + x;
+                int maxDistance = 0;
+                for (int first = 0; first < count; first++) {
+                    for (int second = first + 1; second < count; second++) {
+                        maxDistance = Math.max(maxDistance,
+                                fastColourDistance(frames[first][offset], frames[second][offset]));
                     }
                 }
+                if (maxDistance <= 54) stable++;
+                total++;
             }
         }
+        return total > 0 ? (float) stable / total : 0f;
+    }
 
-        if (candidates.isEmpty()) {
-            L("→ ПУСТО: нет кандидатов");
-            return piece;
+    private int[] temporalMedian(int[] first, int[] second, int[] third) {
+        int[] result = first; // Reuse one full-screen buffer to cap peak memory.
+        for (int index = 0; index < result.length; index++) {
+            int a = first[index];
+            int b = second[index];
+            int c = third[index];
+            int red = median3((a >>> 16) & 0xFF, (b >>> 16) & 0xFF, (c >>> 16) & 0xFF);
+            int green = median3((a >>> 8) & 0xFF, (b >>> 8) & 0xFF, (c >>> 8) & 0xFF);
+            int blue = median3(a & 0xFF, b & 0xFF, c & 0xFF);
+            result[index] = 0xFF000000 | (red << 16) | (green << 8) | blue;
         }
-
-        Collections.sort(candidates, (a, b) -> Float.compare(b.score, a.score));
-
-        Candidate best = candidates.get(0);
-        L(String.format("🏆 %d×%d score=%.0f", best.rows, best.cols, best.score));
-
-        return buildPiece(best.grid, slotIdx);
+        return result;
     }
 
-    private int[] getBackgroundColor(int x0, int y0, int x1, int y1) {
-        int step = Math.max(1, (x1 - x0) / 8);
-        int[] rs = new int[20], gs = new int[20], bs = new int[20];
-        int idx = 0;
-        
-        for (int y = y0; y <= y1 && idx < 20; y += step) {
-            for (int x = x0; x <= x1 && idx < 20; x += step) {
-                int col = px(x, y);
-                rs[idx] = pxR(col);
-                gs[idx] = pxG(col);
-                bs[idx] = pxB(col);
-                idx++;
-            }
+    private static int median3(int first, int second, int third) {
+        return first + second + third
+                - Math.min(first, Math.min(second, third))
+                - Math.max(first, Math.max(second, third));
+    }
+
+    private void setLastBitmap(Bitmap bitmap, boolean owned) {
+        if (ownsLastBitmap && lastBitmap != null && lastBitmap != bitmap && !lastBitmap.isRecycled()) {
+            lastBitmap.recycle();
         }
-        
-        Arrays.sort(rs, 0, idx);
-        Arrays.sort(gs, 0, idx);
-        Arrays.sort(bs, 0, idx);
-        
-        return new int[]{rs[idx/2], gs[idx/2], bs[idx/2]};
-    }
-
-    private int computeColorThreshold(int x0, int y0, int x1, int y1, int[] bg) {
-        int[] dists = new int[30];
-        int idx = 0;
-        
-        int stepX = Math.max(1, (x1 - x0) / 5);
-        int stepY = Math.max(1, (y1 - y0) / 5);
-        
-        for (int y = y0; y <= y1 && idx < 30; y += stepY) {
-            for (int x = x0; x <= x1 && idx < 30; x += stepX) {
-                dists[idx++] = colorDistance(px(x, y), bg);
-            }
-        }
-        
-        Arrays.sort(dists, 0, idx);
-        int med = dists[idx * 2 / 3];
-        return Math.max(20, med + 15);
-    }
-
-    private int colorDistance(int col, int[] bg) {
-        int dr = pxR(col) - bg[0];
-        int dg = pxG(col) - bg[1];
-        int db = pxB(col) - bg[2];
-        return (int) Math.sqrt(dr*dr + dg*dg + db*db);
-    }
-
-    private int[][] binarizeToGrid(boolean[] mask, int mw, int mh, int bx0, int by0, int bw, int bh, 
-                                    int rows, int cols, float thr) {
-        int[][] grid = new int[rows][cols];
-        float cw = (float) bw / cols;
-        float ch = (float) bh / rows;
-        int filled = 0;
-
-        for (int r = 0; r < rows; r++) {
-            for (int c = 0; c < cols; c++) {
-                int x1 = (int) (bx0 + c * cw);
-                int y1 = (int) (by0 + r * ch);
-                int x2 = (int) (bx0 + (c + 1) * cw);
-                int y2 = (int) (by0 + (r + 1) * ch);
-
-                int active = 0, total = 0;
-                for (int y = y1; y < y2; y++) {
-                    for (int x = x1; x < x2; x++) {
-                        if (x >= 0 && x < mw && y >= 0 && y < mh) {
-                            total++;
-                            if (mask[y * mw + x]) active++;
-                        }
-                    }
-                }
-
-                if (total > 0 && (float) active / total >= thr) {
-                    grid[r][c] = 1;
-                    filled++;
-                }
-            }
-        }
-
-        return filled > 0 ? grid : null;
-    }
-
-    private Candidate scoreCandidate(int[][] grid, boolean[] mask, int mw, int mh, int bx0, int by0, int bw, int bh) {
-        if (grid == null) return null;
-
-        Candidate c = new Candidate();
-        c.rows = grid.length;
-        c.cols = grid[0].length;
-        c.cells = countOnesInGrid(grid);
-
-        // Purity
-        float filledRatio = 0, emptyRatio = 0;
-        int filledCnt = 0, emptyCnt = 0;
-
-        for (int r = 0; r < c.rows; r++) {
-            for (int col = 0; col < c.cols; col++) {
-                float cx = bx0 + (col + 0.5f) * bw / c.cols;
-                float cy = by0 + (r + 0.5f) * bh / c.rows;
-                int ix = (int) cx, iy = (int) cy;
-
-                if (ix >= 0 && ix < mw && iy >= 0 && iy < mh) {
-                    if (grid[r][col] == 1) {
-                        filledRatio += mask[iy * mw + ix] ? 1 : 0;
-                        filledCnt++;
-                    } else {
-                        emptyRatio += mask[iy * mw + ix] ? 0 : 1;
-                        emptyCnt++;
-                    }
-                }
-            }
-        }
-
-        c.purity = (filledCnt > 0 ? filledRatio / filledCnt : 0) - 
-                   (emptyCnt > 0 ? (emptyCnt - emptyRatio) / emptyCnt : 0);
-
-        // Библиотека
-        int bestDiff = Integer.MAX_VALUE;
-        for (int[][] shape : SHAPE_LIBRARY) {
-            if (shape.length != c.rows || shape[0].length != c.cols) continue;
-            
-            int diff = 0;
-            for (int r = 0; r < c.rows; r++) {
-                for (int cc = 0; cc < c.cols; cc++) {
-                    if (shape[r][cc] != grid[r][cc]) diff++;
-                }
-            }
-            
-            bestDiff = Math.min(bestDiff, diff);
-        }
-
-        // Score
-        c.score = c.purity * 300f;
-        if (bestDiff == 0) c.score += 250f;
-        else if (bestDiff == 1) c.score += 150f;
-        else if (bestDiff == 2) c.score += 80f;
-        else if (bestDiff <= 4) c.score += 30f;
-
-        if (c.cells >= 1) c.score += 10f;
-        if (c.purity > 0.80f) c.score += 100f;
-        if (c.purity > 0.90f) c.score += 80f;
-
-        return c;
-    }
-
-    private static class Candidate {
-        int rows, cols, cells;
-        float score, purity;
-        int[][] grid;
-    }
-
-    private boolean[] keepLargestComponent(boolean[] mask, int mw, int mh) {
-        boolean[] visited = new boolean[mw * mh];
-        boolean[] largest = new boolean[mw * mh];
-        int largestSize = 0;
-
-        for (int sy = 0; sy < mh; sy++) {
-            for (int sx = 0; sx < mw; sx++) {
-                if (mask[sy * mw + sx] && !visited[sy * mw + sx]) {
-                    boolean[] comp = new boolean[mw * mh];
-                    int size = bfsComponent(mask, visited, comp, sx, sy, mw, mh);
-                    if (size > largestSize) {
-                        largest = comp;
-                        largestSize = size;
-                    }
-                }
-            }
-        }
-
-        return largest;
-    }
-
-    private int bfsComponent(boolean[] mask, boolean[] visited, boolean[] comp, int sx, int sy, int mw, int mh) {
-        int[] qx = new int[mw * mh];
-        int[] qy = new int[mw * mh];
-        int head = 0, tail = 0;
-
-        qx[tail] = sx;
-        qy[tail] = sy;
-        tail++;
-        visited[sy * mw + sx] = true;
-
-        while (head < tail) {
-            int x = qx[head], y = qy[head];
-            head++;
-            comp[y * mw + x] = true;
-
-            int[][] dirs = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-            for (int[] d : dirs) {
-                int nx = x + d[0], ny = y + d[1];
-                if (nx >= 0 && nx < mw && ny >= 0 && ny < mh && mask[ny * mw + nx] && !visited[ny * mw + nx]) {
-                    visited[ny * mw + nx] = true;
-                    qx[tail] = nx;
-                    qy[tail] = ny;
-                    tail++;
-                }
-            }
-        }
-
-        return tail;
-    }
-
-    private int countMask(boolean[] mask) {
-        int n = 0;
-        for (boolean b : mask) if (b) n++;
-        return n;
-    }
-
-    private int countOnesInGrid(int[][] grid) {
-        int n = 0;
-        for (int[] r : grid) for (int v : r) if (v == 1) n++;
-        return n;
-    }
-
-    private boolean[] morphClose(boolean[] mask, int mw, int mh, int radius) {
-        return erode(dilate(mask, mw, mh, radius), mw, mh, radius);
-    }
-
-    private boolean[] dilate(boolean[] mask, int mw, int mh, int radius) {
-        boolean[] out = new boolean[mw * mh];
-        for (int y = 0; y < mh; y++) {
-            for (int x = 0; x < mw; x++) {
-                boolean any = false;
-                for (int dy = -radius; dy <= radius && !any; dy++) {
-                    for (int dx = -radius; dx <= radius && !any; dx++) {
-                        int nx = x + dx, ny = y + dy;
-                        if (nx >= 0 && nx < mw && ny >= 0 && ny < mh && mask[ny * mw + nx]) {
-                            any = true;
-                        }
-                    }
-                }
-                out[y * mw + x] = any;
-            }
-        }
-        return out;
-    }
-
-    private boolean[] erode(boolean[] mask, int mw, int mh, int radius) {
-        boolean[] out = new boolean[mw * mh];
-        for (int y = 0; y < mh; y++) {
-            for (int x = 0; x < mw; x++) {
-                boolean all = true;
-                for (int dy = -radius; dy <= radius && all; dy++) {
-                    for (int dx = -radius; dx <= radius && all; dx++) {
-                        int nx = x + dx, ny = y + dy;
-                        if (nx < 0 || nx >= mw || ny < 0 || ny >= mh || !mask[ny * mw + nx]) {
-                            all = false;
-                        }
-                    }
-                }
-                out[y * mw + x] = all;
-            }
-        }
-        return out;
-    }
-
-    private Piece buildPiece(int[][] detected, int slotIdx) {
-        Piece p = new Piece(slotIdx);
-        if (detected == null || detected.length == 0) return p;
-
-        int rows = detected.length;
-        int cols = detected[0].length;
-
-        if (rows > 5) rows = 5;
-        if (cols > 5) cols = 5;
-
-        p.shape = new int[5][5];
-        for (int r = 0; r < rows; r++) {
-            for (int c = 0; c < cols; c++) {
-                p.shape[r][c] = detected[r][c];
-            }
-        }
-
-        p.rows = rows;
-        p.cols = cols;
-        p.exists = true;
-        L(p.toAscii());
-        return p;
-    }
-
-    private void logGrid(int[][] g, int r, int c) {
-        for (int i = 0; i < r; i++) {
-            StringBuilder sb = new StringBuilder("  ");
-            for (int j = 0; j < c; j++) sb.append(g[i][j] == 1 ? "█" : "·");
-            L(sb.toString());
-        }
-    }
-
-    private void L(String msg) {
-        log.append(msg).append('\n');
-        Log.d(TAG, msg);
+        lastBitmap = bitmap;
+        ownsLastBitmap = owned;
     }
 
     private Bitmap takeScreenshot() {
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "screencap -p " + SCREENSHOT_PATH});
-            p.waitFor();
-            Thread.sleep(150);
-            File f = new File(SCREENSHOT_PATH);
-            if (!f.exists() || f.length() < 1000) return null;
+            File file = new File(SCREENSHOT_PATH);
+            if (file.exists()) file.delete();
+            Process process = Runtime.getRuntime().exec(new String[]{"su", "-c",
+                    "screencap -p " + SCREENSHOT_PATH + " && chmod 644 " + SCREENSHOT_PATH});
+            int exit = process.waitFor();
+            process.getInputStream().close();
+            process.getErrorStream().close();
+            process.getOutputStream().close();
+            if (exit != 0 || !file.exists() || file.length() < 1000) return null;
             return BitmapFactory.decodeFile(SCREENSHOT_PATH);
-        } catch (Exception e) {
+        } catch (Exception error) {
+            Log.e(TAG, "Screenshot failed", error);
             return null;
         }
     }
 
-    public String getDiagnosticInfo(Bitmap bmp) {
-        StringBuilder sb = new StringBuilder();
-        if (bmp == null) {
-            sb.append("Нет скриншота\n");
+    public String getDiagnosticInfo(Bitmap bitmap) {
+        StringBuilder out = new StringBuilder();
+        if (bitmap == null) out.append("Нет скриншота\n");
+        else out.append("Экран: ").append(bitmap.getWidth()).append('×')
+                .append(bitmap.getHeight()).append('\n');
+        out.append("Калибровка:\n").append(cal == null ? "null" : cal.toString());
+        out.append("\nConfidence: board=").append(String.format("%.2f", boardConfidence))
+                .append(" pieces=").append(Arrays.toString(pieceConfidence));
+        if (temporalFrameCount >= 2) {
+            out.append(" temporal=").append(String.format("%.2f", temporalStability))
+                    .append("/").append(temporalFrameCount).append(" frames");
         } else {
-            sb.append("Экран: ").append(bmp.getWidth()).append("×").append(bmp.getHeight()).append("\n");
+            out.append(" temporal=N/A (single image)");
         }
-        sb.append("Калибровка:\n");
-        sb.append(cal == null ? "null" : cal.toString());
-        sb.append("\n\nПоследний лог:\n");
-        sb.append(getAnalysisLog());
-        return sb.toString();
+        out.append(" reliable=").append(reliable)
+                .append("\nПричина: ").append(reliabilityReason);
+        out.append("\n\nПоследний лог:\n").append(getAnalysisLog());
+        return out.toString();
+    }
+
+    private void logGrid(int[][] grid) {
+        for (int row = 0; row < BoardState.SIZE; row++) {
+            StringBuilder line = new StringBuilder("  ");
+            for (int col = 0; col < BoardState.SIZE; col++) {
+                line.append(grid[row][col] == 1 ? '█' : '·');
+            }
+            L(line.toString());
+        }
+    }
+
+    private void L(String message) {
+        log.append(message).append('\n');
+        Log.d(TAG, message);
+    }
+
+    private static float lerp(float first, float second, float amount) {
+        return first + (second - first) * amount;
+    }
+
+    private static float distance(float x1, float y1, float x2, float y2) {
+        float dx = x2 - x1;
+        float dy = y2 - y1;
+        return (float) Math.sqrt(dx * dx + dy * dy);
+    }
+
+    private static int fastColourDistance(int first, int second) {
+        return Math.abs(((first >>> 16) & 0xFF) - ((second >>> 16) & 0xFF))
+                + Math.abs(((first >>> 8) & 0xFF) - ((second >>> 8) & 0xFF))
+                + Math.abs((first & 0xFF) - (second & 0xFF));
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 }

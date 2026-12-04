@@ -2,74 +2,109 @@ package com.bbbot.autoplayer.core;
 
 import android.util.Log;
 
+import com.bbbot.autoplayer.service.BotAccessibilityService;
 import com.bbbot.autoplayer.util.CalibrationData;
 import com.bbbot.autoplayer.util.RootShell;
 
+/** Builds an anchor-cell drag plan and injects one acknowledged gesture. */
 public class MoveExecutor {
-
     private static final String TAG = "Executor";
     private CalibrationData cal;
 
-    public MoveExecutor(CalibrationData cal) { this.cal = cal; }
+    public static final class DragPlan {
+        public int fromX;
+        public int fromY;
+        public int targetAnchorX;
+        public int targetAnchorY;
+        public int toX;
+        public int toY;
+        public int anchorRow;
+        public int anchorCol;
+        public int durationMs;
 
-    public void updateCalibration(CalibrationData cal) { this.cal = cal; }
+        @Override
+        public String toString() {
+            return "from=(" + fromX + ',' + fromY + ") targetAnchor=("
+                    + targetAnchorX + ',' + targetAnchorY + ") endpoint=("
+                    + toX + ',' + toY + ") anchor=" + anchorRow + ',' + anchorCol
+                    + " duration=" + durationMs + "ms";
+        }
+    }
+
+    public MoveExecutor(CalibrationData cal) {
+        this.cal = cal;
+    }
+
+    public void updateCalibration(CalibrationData cal) {
+        this.cal = cal;
+    }
+
+    public DragPlan createPlan(GameSolver.Move move, Piece piece) {
+        if (move == null || piece == null || !piece.exists || !piece.isValid()) return null;
+        int boardRow = move.row + piece.anchorRow;
+        int boardCol = move.col + piece.anchorCol;
+        if (boardRow < 0 || boardRow >= BoardState.SIZE
+                || boardCol < 0 || boardCol >= BoardState.SIZE) return null;
+
+        DragPlan plan = new DragPlan();
+        plan.anchorRow = piece.anchorRow;
+        plan.anchorCol = piece.anchorCol;
+        plan.fromX = piece.sourceX >= 0 ? piece.sourceX : cal.getPieceSlotX(move.pieceIndex);
+        plan.fromY = piece.sourceY >= 0 ? piece.sourceY : cal.piecesY;
+        plan.targetAnchorX = cal.getCellCenterX(boardRow, boardCol);
+        plan.targetAnchorY = cal.getCellCenterY(boardRow, boardCol);
+
+        // dragOffset is visualPiece - finger. Therefore finger = target - offset.
+        plan.toX = plan.targetAnchorX - cal.dragOffsetX;
+        plan.toY = plan.targetAnchorY - cal.dragOffsetY;
+        plan.fromX = clamp(plan.fromX, 2, Math.max(2, cal.screenW - 3));
+        plan.fromY = clamp(plan.fromY, 2, Math.max(2, cal.screenH - 3));
+        plan.toX = clamp(plan.toX, 2, Math.max(2, cal.screenW - 3));
+        plan.toY = clamp(plan.toY, 2, Math.max(2, cal.screenH - 3));
+        plan.durationMs = Math.max(400, cal.dragDurationMs);
+        return plan;
+    }
 
     public boolean execute(GameSolver.Move move, Piece piece) {
-        try {
-            int fromX = cal.getPieceSlotX(move.pieceIndex);
-            int fromY = cal.piecesY;
+        return execute(move, piece, 0);
+    }
 
-            int targetCenterX;
-            int targetCenterY;
-
-            if (piece.cols % 2 == 0) {
-                targetCenterX = (cal.getCellCenterX(move.col + piece.cols / 2 - 1)
-                        + cal.getCellCenterX(move.col + piece.cols / 2)) / 2;
-            } else {
-                targetCenterX = cal.getCellCenterX(move.col + piece.cols / 2);
-            }
-
-            if (piece.rows % 2 == 0) {
-                targetCenterY = (cal.getCellCenterY(move.row + piece.rows / 2 - 1)
-                        + cal.getCellCenterY(move.row + piece.rows / 2)) / 2;
-            } else {
-                targetCenterY = cal.getCellCenterY(move.row + piece.rows / 2);
-            }
-
-            int toX = targetCenterX;
-            int toY = targetCenterY - cal.dragOffsetY;
-
-            // 🔥 КОМПЕНСАЦИЯ ГОРИЗОНТАЛЬНОГО СМЕЩЕНИЯ
-            // При свайпе вправо фигура уплывает на ~1 клетку дальше.
-            // Причина: игра привязывает фигуру к позиции пальца, но при
-            // длинном свайпе есть инерция/проскальзывание.
-            //
-            // Формула: чем дальше свайп по X, тем больше компенсация.
-            // Эмпирический коэффициент ~0.08 от дистанции свайпа.
-            int swipeDistX = toX - fromX;
-            int xCompensation = (int)(swipeDistX * 0.08f);
-            toX -= xCompensation;
-
-            Log.i(TAG, "═══════════════════════════════");
-            Log.i(TAG, "Piece " + (move.pieceIndex + 1) + " " + piece.rows + "x" + piece.cols);
-            Log.i(TAG, "Target cell: row=" + move.row + " col=" + move.col);
-            Log.i(TAG, "Target center: (" + targetCenterX + "," + targetCenterY + ")");
-            Log.i(TAG, "Drag offset Y: " + cal.dragOffsetY);
-            Log.i(TAG, "X compensation: " + xCompensation + "px (dist=" + swipeDistX + ")");
-            Log.i(TAG, "FROM: (" + fromX + "," + fromY + ")");
-            Log.i(TAG, "TO:   (" + toX + "," + toY + ")");
-            Log.i(TAG, "═══════════════════════════════");
-
-            Thread.sleep(200);
-
-            RootShell.swipe(fromX, fromY, toX, toY, 400);
-
-            Thread.sleep(700);
-
-            return true;
-        } catch (Exception e) {
-            Log.e(TAG, "Execute failed", e);
+    public boolean execute(GameSolver.Move move, Piece piece, int extraDurationMs) {
+        DragPlan plan = createPlan(move, piece);
+        if (plan == null) {
+            Log.e(TAG, "Cannot create a valid drag plan");
             return false;
         }
+        plan.durationMs += Math.max(0, extraDurationMs);
+        Log.i(TAG, "Piece " + (move.pieceIndex + 1) + " " + piece.signature()
+                + " -> row=" + move.row + " col=" + move.col);
+        Log.i(TAG, plan.toString());
+
+        try {
+            boolean injected = false;
+            BotAccessibilityService accessibility = BotAccessibilityService.getInstance();
+            if (accessibility != null) {
+                injected = accessibility.performDragBlocking(plan.fromX, plan.fromY,
+                        plan.toX, plan.toY, plan.durationMs);
+                Log.i(TAG, "Accessibility gesture: " + injected);
+            }
+            if (!injected) {
+                injected = RootShell.swipeBlocking(plan.fromX, plan.fromY,
+                        plan.toX, plan.toY, plan.durationMs);
+                Log.i(TAG, "Root gesture fallback: " + injected);
+            }
+            if (injected) Thread.sleep(280);
+            return injected;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception error) {
+            Log.e(TAG, "Execute failed", error);
+            return false;
+        }
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 }

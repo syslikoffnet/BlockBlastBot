@@ -1,9 +1,25 @@
 pluginManagement {
     repositories {
-        gradlePluginPortal()
+        // The Android plugin marker and AGP artifacts are published by Google.
+        // Do not use gradlePluginPortal(): routing AGP transitive dependencies
+        // through plugins.gradle.org caused avoidable timeouts during configuration.
         google()
         mavenCentral()
     }
+    resolutionStrategy {
+        eachPlugin {
+            if (requested.id.id == 'com.android.application') {
+                useModule('com.android.tools.build:gradle:8.13.2')
+            }
+        }
+    }
+}
+
+def requiredGradleVersion = '9.0.0'
+if (gradle.gradleVersion != requiredGradleVersion) {
+    throw new GradleException(
+            "BlockBlastBot requires exactly Gradle ${requiredGradleVersion}; " +
+            "current version is ${gradle.gradleVersion}. Use ./gradlew, not a system Gradle installation.")
 }
 
 dependencyResolutionManagement {
@@ -14,5 +30,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "BlockBlastBot"
+rootProject.name = 'BlockBlastBot'
 include ':app'

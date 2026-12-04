@@ -2,32 +2,167 @@ plugins {
     id 'com.android.application'
 }
 
+def kotlinRuntimeVersion = '1.8.10'
+
+// This is a Java-only app, but AndroidX/Material bring Kotlin runtime modules transitively.
+// Kotlin 1.8 merged the old jdk7/jdk8 artifacts into kotlin-stdlib. Substitute legacy
+// requests so no dependency can put the old class-containing 1.6.x JARs on the DEX path.
+configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute module('org.jetbrains.kotlin:kotlin-stdlib-jdk7') using module("org.jetbrains.kotlin:kotlin-stdlib:${kotlinRuntimeVersion}") because 'jdk7 classes are merged into kotlin-stdlib since Kotlin 1.8'
+        substitute module('org.jetbrains.kotlin:kotlin-stdlib-jdk8') using module("org.jetbrains.kotlin:kotlin-stdlib:${kotlinRuntimeVersion}") because 'jdk8 classes are merged into kotlin-stdlib since Kotlin 1.8'
+    }
+}
+
 android {
-    namespace 'com.bbbot.autoplayer'
-    compileSdk 33
+    namespace = 'com.bbbot.autoplayer'
+    compileSdk = 33
 
     defaultConfig {
-        applicationId "com.bbbot.autoplayer"
-        minSdk 26
-        targetSdk 33
-        versionCode 1
-        versionName "2.0"
+        applicationId = 'com.bbbot.autoplayer'
+        minSdk = 26
+        targetSdk = 33
+        versionCode = 8
+        versionName = '3.6'
     }
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled = false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_11
-        targetCompatibility JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
     }
 }
 
+def forbiddenAndroidApiPatterns = [
+        'GestureDescription.GestureResultCallback',
+        'startActivityForResult(',
+        'void onActivityResult(',
+        '.getDefaultDisplay()',
+        'WindowManager.LayoutParams.TYPE_PHONE',
+        'vibrator.vibrate(ms)'
+]
+
+def verifyAndroidApiUsage = tasks.register('verifyAndroidApiUsage') {
+    group = 'verification'
+    description = 'Rejects API-owner mistakes and deprecated calls that previously broke Android builds.'
+    inputs.files(fileTree('src/main/java') { include '**/*.java' })
+    inputs.file('src/main/res/xml/accessibility_config.xml')
+    doLast {
+        def violations = []
+        fileTree('src/main/java') { include '**/*.java' }.each { sourceFile ->
+            def text = sourceFile.getText('UTF-8')
+            forbiddenAndroidApiPatterns.each { pattern ->
+                if (text.contains(pattern)) {
+                    violations << "${sourceFile}: forbidden API pattern '${pattern}'"
+                }
+            }
+        }
+        def accessibilitySource = file('src/main/java/com/bbbot/autoplayer/service/BotAccessibilityService.java')
+        def accessibilityText = accessibilitySource.getText('UTF-8')
+        if (!accessibilityText.contains('AccessibilityService.GestureResultCallback')) {
+            violations << "${accessibilitySource}: gesture callback must be owned by AccessibilityService"
+        }
+        def accessibilityConfig = file('src/main/res/xml/accessibility_config.xml')
+        if (!accessibilityText.contains('GameIntegration.noteAccessibilityForeground(')
+                || !accessibilityText.contains('info.packageNames = null')
+                || accessibilityConfig.getText('UTF-8').contains('android:packageNames=')) {
+            violations << "${accessibilitySource}: all-package foreground tracking is missing"
+        }
+        def integrationSource = file('src/main/java/com/bbbot/autoplayer/util/GameIntegration.java')
+        def rootSource = file('src/main/java/com/bbbot/autoplayer/util/RootShell.java')
+        if (!integrationSource.getText('UTF-8').contains('dumpsys window displays')
+                || !rootSource.getText('UTF-8').contains('RootOutputDrainer')) {
+            violations << "Foreground root fallback or non-blocking output drain is missing"
+        }
+        def floatingSource = file('src/main/java/com/bbbot/autoplayer/service/FloatingService.java')
+        def floatingText = floatingSource.getText('UTF-8')
+        if (!floatingText.contains('WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY')
+                || !floatingText.contains('isOverlayAttached()')
+                || !floatingText.contains('ContextThemeWrapper')) {
+            violations << "${floatingSource}: themed and verified application overlay handshake is missing"
+        }
+        if (!floatingText.contains('collapseToSafeController(true)')
+                || !floatingText.contains('OverlayPlacementPlanner.choose(')
+                || !floatingText.contains('View.INVISIBLE')
+                || !floatingText.contains('WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE')) {
+            violations << "${floatingSource}: fail-safe non-obstructing automation overlay mode is missing"
+        }
+        if (!floatingText.contains('changePanelSize(int delta)')
+                || !floatingText.contains('KEY_QUICK_DOCK_ENABLED')
+                || !floatingText.contains('verifyGameForegroundAsync(')
+                || !floatingText.contains('stopAutomationOnly()')) {
+            violations << "${floatingSource}: adjustable panel or detached quick controls are missing"
+        }
+        if (!violations.isEmpty()) {
+            throw new GradleException(violations.join(System.lineSeparator()))
+        }
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn verifyAndroidApiUsage
+}
+
+tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:deprecation', '-Xlint:unchecked']
+}
+
+def registerKotlinRuntimeCheck = { String variant, String configurationName ->
+    def capitalized = variant.substring(0, 1).toUpperCase() + variant.substring(1)
+    def verificationTask = tasks.register("verify${capitalized}KotlinRuntime") {
+        group = 'verification'
+        description = "Verifies the ${variant} runtime has one merged Kotlin stdlib."
+        doLast {
+            def components = configurations.getByName(configurationName)
+                    .incoming.resolutionResult.allComponents
+            def kotlinStdlib = components.findAll {
+                it.moduleVersion != null
+                        && it.moduleVersion.group == 'org.jetbrains.kotlin'
+                        && it.moduleVersion.name.startsWith('kotlin-stdlib')
+            }
+            def legacy = kotlinStdlib.findAll {
+                it.moduleVersion.name == 'kotlin-stdlib-jdk7'
+                        || it.moduleVersion.name == 'kotlin-stdlib-jdk8'
+            }
+            if (!legacy.isEmpty()) {
+                throw new GradleException("Legacy Kotlin runtime modules remain: ${legacy*.moduleVersion}")
+            }
+            def versions = kotlinStdlib.findAll { it.moduleVersion.name == 'kotlin-stdlib' }
+                    .collect { it.moduleVersion.version }.toSet()
+            def expectedVersions = [kotlinRuntimeVersion].toSet()
+            if (!versions.isEmpty() && versions != expectedVersions) {
+                throw new GradleException("Kotlin stdlib versions are not aligned: ${versions}")
+            }
+        }
+    }
+    tasks.matching { it.name == "check${capitalized}DuplicateClasses" }.configureEach {
+        dependsOn verificationTask
+    }
+}
+
+registerKotlinRuntimeCheck('debug', 'debugRuntimeClasspath')
+registerKotlinRuntimeCheck('release', 'releaseRuntimeClasspath')
+
 dependencies {
+    // Align every transitive Kotlin runtime component to one class-compatible version.
+    implementation platform("org.jetbrains.kotlin:kotlin-bom:${kotlinRuntimeVersion}")
+
+    implementation 'androidx.activity:activity:1.6.1'
     implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.core:core:1.10.1'
     implementation 'com.google.android.material:material:1.9.0'
-    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+
+    testImplementation platform("org.jetbrains.kotlin:kotlin-bom:${kotlinRuntimeVersion}")
+    testImplementation 'junit:junit:4.13.2'
 }
